@@ -72,7 +72,14 @@ class FakeServices:
 
 
 class FakeTerminalPort:
-    pass
+    def __init__(self) -> None:
+        self.flow_control_calls: list[str] = []
+
+    def disable_software_flow_control(self) -> None:
+        self.flow_control_calls.append("disable")
+
+    def restore_software_flow_control(self) -> None:
+        self.flow_control_calls.append("restore")
 
 
 class FakeTerminalAdapter:
@@ -209,6 +216,7 @@ class ClientAppFactoryTests(unittest.TestCase):
             self.assertEqual(fake_state.profile_calls, [(app, "event", {"value": "x"})])
             self.assertTrue(app.flushed)
             self.assertEqual(fake_services.calls[-3:], [("run", app, None), ("key", app, 10), ("draw", app, None)])
+            self.assertEqual(fake_terminal.flow_control_calls, ["disable", "restore"])
             self.assertEqual(app.added, (1, 2, "text", 3))
             self.assertEqual(fake_state.quit_calls, [app])
 

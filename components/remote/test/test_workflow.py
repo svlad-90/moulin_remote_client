@@ -92,7 +92,11 @@ class RemoteCommandWorkflowServiceTests(unittest.TestCase):
         self.assertIn("git clean -fd", repair_checkout)
         self.assertIn("git checkout", repair_checkout)
         self.assertIn("git fetch origin --prune", repair_checkout)
+        self.assertIn("git merge-base --is-ancestor", repair_checkout)
         self.assertIn("git merge --ff-only", repair_checkout)
+        self.assertIn("moulin-backup-", repair_checkout)
+        self.assertIn("saved divergent checkout", repair_checkout)
+        self.assertIn('git reset --hard "origin/$selected_ref"', repair_checkout)
 
     def test_project_maintenance_service_owns_prepare_checkout_and_preflight(self) -> None:
         config = sample_config()
@@ -192,6 +196,10 @@ class RemoteCommandWorkflowServiceTests(unittest.TestCase):
         )
         self.assertIn('[ -e "$project_dir/.git" ] || continue', repo_sync)
         self.assertIn('git -C "$project_dir" status --porcelain', repo_sync)
+        self.assertIn("Inspecting Repo projects: %d/%d %s", repo_sync)
+        self.assertIn("Inspected Repo projects: %d/%d", repo_sync)
+        self.assertIn('"$project_index" "$project_count" "$project_dir"', repo_sync)
+        self.assertIn("\\033[K", repo_sync)
         self.assertIn("Failed to list Repo projects", repo_sync)
         self.assertIn("Failed to inspect Repo workspace before synchronization", repo_sync)
         self.assertNotIn("repo forall -c", repo_sync)

@@ -317,7 +317,7 @@ def run_board_command_editor(
             port.draw_box(5, 0, field_height + 2, width, "Command text")
             for offset, (text, _start, _end) in enumerate(rows[scroll : scroll + field_height]):
                 port.add(6 + offset, 2, text[:field_width].ljust(field_width))
-            footer = "F2/Ctrl+S: save override | Ctrl+D: use default | Enter: newline | Esc: cancel"
+            footer = "Ctrl+S/F2: save override | Ctrl+D: use default | Enter: newline | Esc: cancel"
             port.add(height - 2, 0, footer[:width].ljust(width), port.accent_attr())
             try:
                 port.screen.move(6 + cursor_row - scroll, 2 + min(cursor_column, field_width - 1))
@@ -329,7 +329,7 @@ def run_board_command_editor(
             if ch == 27:
                 port.status = "Board command edit cancelled"
                 return
-            if ch in (curses.KEY_F2, 19):
+            if ch in (19, curses.KEY_F2):
                 saved_value = "" if not override and value.strip() == command["default"].strip() else value
                 field_action_controller.apply_board_inline_value(port, board, command["key"], saved_value)
                 port.status = f"Updated {command['label']}"

@@ -111,6 +111,24 @@ class FieldActionControllerTests(unittest.TestCase):
         self.assertEqual(port.status, "No board host selected")
         self.assertEqual(harness.save_count, 0)
 
+    def test_board_command_update_refreshes_open_board_record(self) -> None:
+        cfg = config()
+        board = {"name": "board-a", "commands": {"power_off": "old command"}}
+        cfg["board_hosts"][0]["boards"] = [board]
+        port = FakeFieldPort()
+        harness = Harness(cfg)
+
+        harness.controller.apply_board_inline_value(
+            port,
+            board,
+            "command_power_off",
+            "new command",
+        )
+
+        self.assertEqual(board["commands"]["power_off"], "new command")
+        self.assertEqual(cfg["board_hosts"][0]["boards"][0]["commands"]["power_off"], "new command")
+        self.assertEqual(harness.save_count, 1)
+
     def test_board_host_direct_copy_toggle_saves_status(self) -> None:
         cfg = config()
         port = FakeFieldPort()

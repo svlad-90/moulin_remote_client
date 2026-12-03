@@ -48,7 +48,13 @@ class FieldActionController:
         changes: dict[str, Any],
     ) -> None:
         entity_id = config_profile_api.ensure_profile_id(record)
-        self._config_store(port).update_entity(config_store_api.EntityRef(kind, entity_id), changes)
+        store = self._config_store(port)
+        reference = config_store_api.EntityRef(kind, entity_id)
+        store.update_entity(reference, changes)
+        updated_record = store.entity(reference)
+        if updated_record is not None and updated_record is not record:
+            record.clear()
+            record.update(deepcopy(updated_record))
 
     def apply_board_host_inline_value(
         self,
