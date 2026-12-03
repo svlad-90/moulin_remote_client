@@ -176,7 +176,11 @@ class ClientApp:
         return self.services.build_items(self)
 
     def run(self) -> None:
-        self.services.run(self)
+        self.terminal_port.disable_software_flow_control()
+        try:
+            self.services.run(self)
+        finally:
+            self.terminal_port.restore_software_flow_control()
 
     def handle_main_key(self, ch: int) -> None:
         self.services.handle_main_key(self, ch)

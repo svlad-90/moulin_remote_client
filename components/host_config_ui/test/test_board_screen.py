@@ -406,7 +406,8 @@ class BoardHostConfigurationScreenControllerTests(unittest.TestCase):
         self.assertTrue(any(box[4] == "Command overrides" for box in port.boxes))
 
     def test_board_commands_open_in_submenu_and_save_override(self) -> None:
-        port = FakeBoardConfigPort([10, curses.KEY_F2, 27])
+        suffix = " --force"
+        port = FakeBoardConfigPort([10, *map(ord, suffix), 19, 27])
         port.screen.width = 70
         controller = FakeFieldActionController()
         board = config_with_board_hosts()["board_hosts"][0]["boards"][0]
@@ -422,11 +423,13 @@ class BoardHostConfigurationScreenControllerTests(unittest.TestCase):
 
         self.assertEqual(
             controller.inline_calls,
-            [("board-a", "command_power_off", command)],
+            [("board-a", "command_power_off", command + suffix)],
         )
         self.assertTrue(any("..." in row[2] and "Power off" in row[2] for row in port.rows))
         self.assertTrue(any(row[2].strip() == "Edit board command" for row in port.rows))
         self.assertTrue(any("Effective command:" in row[2] for row in port.rows))
+        self.assertTrue(any("Ctrl+S/F2: save override" in row[2] for row in port.rows))
+        self.assertFalse(any("Ctrl+W" in row[2] for row in port.rows))
 
     def test_multiline_command_editor_wraps_text_and_supports_newlines(self) -> None:
         rows = board_screen_src._command_editor_rows("abcdef\ngh", 3)

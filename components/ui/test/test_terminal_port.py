@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import termios
 import unittest
 from typing import Any
 from unittest.mock import patch
@@ -114,6 +115,22 @@ class FakePort:
 
 
 class TerminalPortControllerTests(unittest.TestCase):
+    def test_ctrl_s_reaches_tui_while_session_is_active(self) -> None:
+        controller = terminal_port.terminal_port_controller()
+        controller._input_fd = 42
+        original = [0x100 | termios.IXON, 0, 0, 0, 0, 0, []]
+
+        with (
+            patch("components.ui.src.terminal_port.termios.tcgetattr", return_value=original.copy()),
+            patch("components.ui.src.terminal_port.termios.tcsetattr") as set_attributes,
+        ):
+            controller.disable_software_flow_control()
+            controller.restore_software_flow_control()
+
+        disabled = set_attributes.call_args_list[0].args[2]
+        self.assertEqual(disabled[0] & termios.IXON, 0)
+        self.assertEqual(set_attributes.call_args_list[1].args[2], original)
+
     def test_configure_escape_delay_keeps_escape_responsive(self) -> None:
         fake_curses = FakeCurses()
 
