@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import os
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -185,6 +186,7 @@ class BoardCommandWorkflowServiceTests(unittest.TestCase):
         config = sample_config()
         config["board_hosts"][0]["commands"] = {
             "power_off": "relayctl off slot-2",
+            "power_on": "relayctl on slot-2",
             "boot_mode": "relayctl normal slot-2",
         }
         config_profiles.normalize_board_host_profiles(config)
@@ -197,7 +199,11 @@ class BoardCommandWorkflowServiceTests(unittest.TestCase):
         self.assertIn("-tt", power_off[0])
         self.assertIn("bash -lic", power_off[0][-1])
         self.assertIn("relayctl off slot-2", power_off[0][-1])
-        self.assertIn("relayctl normal slot-2", restart[-1][-1])
+        restart_args = shlex.split(shlex.split(restart[-1][-1])[-1])
+        self.assertEqual(
+            restart_args[restart_args.index("--boot-mode-command") + 1].splitlines(),
+            ["relayctl normal slot-2", "relayctl off slot-2", "sleep 1", "relayctl on slot-2"],
+        )
 
     def test_board_ownership_actions_run_opaque_configured_commands(self) -> None:
         config = sample_config()
@@ -760,6 +766,8 @@ class BoardCommandWorkflowServiceTests(unittest.TestCase):
         self.assertIn("gen5_x5h_flash_ufs.py", ufs[2][-1])
         self.assertIn("python3 /srv/tftp/demo/gen5_x5h_flash_ufs.py", ufs[3][-1])
         self.assertIn("relayctl boot", restart[-1][-1])
+        self.assertIn("relayctl off", restart[-1][-1])
+        self.assertIn("relayctl on", restart[-1][-1])
         self.assertIn("--require-variable user_default", restart[-1][-1])
         self.assertIn("user_default", restart[-1][-1])
         self.assertNotIn("x5h_flash", bootloaders[2][-1])

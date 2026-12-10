@@ -346,9 +346,9 @@ sys.stdout.buffer.flush()
             BoardAction(
                 "restart_board",
                 "Restart board",
-                "Power-cycle the GEN5 X5H board on the board host and leave it in boot mode.",
+                "Select normal boot mode, power-cycle the board, and run the configured U-Boot action.",
                 confirm=True,
-                required_commands=("boot_mode", "console"),
+                required_commands=("boot_mode", "power_off", "power_on", "console"),
             ),
             BoardAction(
                 "open_board_serial_console",
@@ -1402,12 +1402,14 @@ echo "rootfs deploy: done" >&2
         self, ctx: BoardActionContext, *, title: str,
         commands: list[str] | None = None, require_variable: str = "",
         verify_variable: str = "", verify_command: str = "", boot_command: str = "",
-        network: bool = False,
+        network: bool = False, preparation: str | None = None,
     ) -> str:
         source = (Path(__file__).resolve().parents[4] / "board_tools/gen5_x5h_uboot.py").read_text()
+        if preparation is None:
+            preparation = self.board_command(ctx, "boot_mode")
         args = ["python3", "-u", "-c", source,
                 "--port", config_accessors.board_console_device_for_config(ctx.config),
-                "--boot-mode-command", self.board_command(ctx, "boot_mode")]
+                "--boot-mode-command", preparation]
         for command in commands or []:
             args += ["--command", command]
         for flag, value in (("--require-variable", require_variable),
@@ -1494,9 +1496,15 @@ echo "rootfs deploy: done" >&2
 
     def restart_board_command_plan(self, ctx: BoardActionContext) -> list[list[str]]:
         user_command = self.uboot_user_command_name(ctx)
+        preparation = "\n".join((
+            self.board_command(ctx, "boot_mode"),
+            self.board_command(ctx, "power_off"),
+            "sleep 1",
+            self.board_command(ctx, "power_on"),
+        ))
         script = self.uboot_action_script(
             ctx, title="Restart board and run Moulin U-Boot action",
-            require_variable=user_command, boot_command=f"run {user_command}",
+            require_variable=user_command, boot_command=f"run {user_command}", preparation=preparation,
         )
         return [
             ctx.command_builder.board_ssh_command(
