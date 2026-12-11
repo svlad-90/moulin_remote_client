@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import curses
 import unittest
 from components.ui.api import dialog_workflow
 from components.ui.api import dialogs
@@ -101,6 +102,25 @@ class DialogWorkflowControllerTests(unittest.TestCase):
         self.assertTrue(port.menu_dirty)
         self.assertTrue(port.logs_dirty)
         self.assertEqual(port.render_cache, {})
+
+    def test_ctrl_c_confirms_only_the_interrupt_exit_dialog(self) -> None:
+        controller = dialog_workflow.dialog_workflow_controller()
+        self.assertTrue(controller.run_confirm_dialog(
+            FakePort([3]), dialogs.exit_confirm_content(ctrl_c_confirms=True),
+        ))
+        self.assertFalse(controller.run_confirm_dialog(FakePort([3]), dialogs.exit_confirm_content()))
+        self.assertFalse(controller.run_confirm_dialog(
+            FakePort([27]), dialogs.exit_confirm_content(ctrl_c_confirms=True),
+        ))
+
+    def test_escape_exit_requires_explicit_confirmation(self) -> None:
+        controller = dialog_workflow.dialog_workflow_controller()
+        content = dialogs.exit_confirm_content(enter_confirms=False)
+        self.assertFalse(controller.run_confirm_dialog(FakePort([13, 27]), content))
+        self.assertTrue(controller.run_confirm_dialog(FakePort([13, ord("y")]), content))
+        self.assertTrue(controller.run_confirm_dialog(
+            FakePort([curses.KEY_ENTER]), dialogs.exit_confirm_content(),
+        ))
 
     def test_confirm_sync_action_does_not_redraw_background(self) -> None:
         port = FakePort([27])

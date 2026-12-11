@@ -17,6 +17,7 @@ from components.jobs.api import session as job_session_api
 from components.jobs.api import workflow as job_workflow_api
 from components.main_menu.api import state as main_menu_state_api
 from components.sync.api import workflow as sync_workflow_api
+from components.terminal_multiplexer.api.controller import TerminalMultiplexer
 from components.ui.api import dialog_workflow as ui_dialog_workflow_api
 from components.ui.api import panels as ui_panels_api
 from components.ui.api import session as ui_session_api
@@ -54,6 +55,7 @@ class ClientApp:
         deps = self.dependencies
         self.screen = screen
         self.config = config
+        self.terminals = TerminalMultiplexer()
         self.app_state = self.app_state_controller()
         self.main_menu_state = self.main_menu_state_controller()
         self.terminal_port = self.terminal_port_controller()
@@ -176,11 +178,12 @@ class ClientApp:
         return self.services.build_items(self)
 
     def run(self) -> None:
-        self.terminal_port.disable_software_flow_control()
+        self.terminal_port.configure_input_keys()
         try:
             self.services.run(self)
         finally:
-            self.terminal_port.restore_software_flow_control()
+            self.terminals.close()
+            self.terminal_port.restore_input_keys()
 
     def handle_main_key(self, ch: int) -> None:
         self.services.handle_main_key(self, ch)
@@ -207,6 +210,8 @@ class ClientApp:
         self.terminal.notify_job_state_changed()
 
     def wait_for_key_or_job_event(self, timeout: float | None) -> int:
+        if self.terminals.expanded:
+            timeout = 0.08 if timeout is None else min(timeout, 0.08)
         return self.terminal.wait_for_key_or_job_event(self, timeout)
 
     def close_job_event_channel(self) -> None:

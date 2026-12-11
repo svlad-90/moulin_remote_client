@@ -11,7 +11,10 @@ from typing import Any, Callable
 from components.build_runtime.api import env as config_env
 from components.main_menu.api import items as main_menu_items
 from components.plugins.api import runtime as plugin_runtime_api
+from components.terminal_multiplexer.api.controller import CONTROLS_KEY
 from components.ui.api import action_execution as ui_action_execution
+from components.ui.api.dialogs import ConfirmContent
+from components.ui.api.input import key_code_matches
 from components.ui.api import main_draw as ui_main_draw
 from components.ui.api import main_keys as ui_main_keys
 from components.ui.api import main_run_loop as ui_main_run_loop
@@ -67,11 +70,32 @@ class AppUiController:
         ).run(port)
 
     def handle_main_key(self, port: Any, ch: int) -> None:
-        if self.plugins.handle_view_key(port, ch):
-            return
+        terminals = getattr(port, "terminals", None)
+        if terminals is None or (not terminals.expanded and ch != CONTROLS_KEY):
+            if self.plugins.handle_view_key(port, ch):
+                return
+        if terminals is not None:
+            active = terminals.active
+            if terminals.command_pending and active is not None and key_code_matches(ch, "d"):
+                confirmed = self.confirm_action(port, ConfirmContent(
+                    title="Close terminal",
+                    warning="Closing the terminal ends the session.",
+                    subject=active.label,
+                    details="Its terminal history will be discarded.",
+                    footer="Enter/y: close | n/q/Esc: cancel",
+                ))
+                if confirmed:
+                    terminals.close_selected(port)
+                return
+            if terminals.handle_key(port, ch):
+                return
         ui_main_keys.main_key_controller().handle_key(port, ch)
 
     def draw(self, port: Any) -> None:
+        terminals = getattr(port, "terminals", None)
+        if terminals is not None and terminals.expanded:
+            terminals.draw_full(port)
+            return
         if self.plugins.draw_view(port):
             return
         ui_main_draw.main_draw_controller(app_dir=self.app_dir).draw(port)

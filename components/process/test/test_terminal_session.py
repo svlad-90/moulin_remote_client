@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 from components.process.api import terminal_session
 from components.remote.api import transport
@@ -109,6 +111,19 @@ class TerminalSessionControllerTests(unittest.TestCase):
         self.assertEqual(harness.commands[0][:2], ["bash", "-lc"])
         self.assertEqual(harness.commands[1], transport.ssh_command("builder@10.0.0.1", "cd /mnt/projects/prod && exec bash -l", tty="-t"))
         self.assertEqual(harness.commands[2], transport.ssh_command("tester@10.0.0.2", "cd /srv/tftp && exec bash -l", tty="-t"))
+
+    def test_build_repo_tab_uses_host_and_protocol(self) -> None:
+        port = SimpleNamespace(terminals=Mock())
+        harness = Harness()
+
+        harness.controller.open_build_host_directory_shell(
+            port, "Open build host git repo", "/mnt/projects/vhost-device",
+        )
+
+        port.terminals.open.assert_called_once_with(
+            port, "build · SSH",
+            transport.ssh_command("builder@10.0.0.1", "cd /mnt/projects/vhost-device && exec bash -l", tty="-t"),
+        )
 
 
 if __name__ == "__main__":

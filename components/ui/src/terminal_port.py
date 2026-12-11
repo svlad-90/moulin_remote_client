@@ -31,23 +31,26 @@ class TerminalPortController:
             self._input_fd = None
         self._saved_input_termios: list[Any] | None = None
 
-    def disable_software_flow_control(self) -> None:
-        """Let Ctrl+S reach curses instead of pausing terminal output."""
+    def configure_input_keys(self) -> None:
+        """Keep terminal signal and flow-control keys available as input."""
         if self._input_fd is None or self._saved_input_termios is not None:
             return
         try:
             current = termios.tcgetattr(self._input_fd)
-            if not current[0] & termios.IXON:
-                return
             updated = current.copy()
             updated[0] &= ~termios.IXON
-            termios.tcsetattr(self._input_fd, termios.TCSANOW, updated)
+            updated[6] = current[6].copy()
+            disabled = bytes([os.fpathconf(self._input_fd, "PC_VDISABLE")])
+            for control in (termios.VINTR, termios.VQUIT, termios.VSUSP):
+                updated[6][control] = disabled
+            if updated != current:
+                termios.tcsetattr(self._input_fd, termios.TCSANOW, updated)
         except (OSError, TypeError, ValueError, termios.error):
             return
         self._saved_input_termios = current
 
-    def restore_software_flow_control(self) -> None:
-        """Restore terminal input flags after the curses session."""
+    def restore_input_keys(self) -> None:
+        """Restore terminal input settings after the curses session."""
         if self._input_fd is None or self._saved_input_termios is None:
             return
         saved = self._saved_input_termios

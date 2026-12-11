@@ -16,6 +16,11 @@ class MainKeyController:
     """Handle keyboard actions for the main screen."""
 
     def handle_key(self, port: Any, ch: int) -> None:
+        if ch == 3:
+            content = ui_dialog_api.exit_confirm_content(ctrl_c_confirms=True)
+            if port.dialog_workflow_controller().run_confirm_dialog(port, content):
+                port.quit()
+            return
         if port.logs_expanded:
             self._handle_expanded_logs_key(port, ch)
             return
@@ -47,7 +52,9 @@ class MainKeyController:
             port.main_full_redraw = True
             port.menu_dirty = True
         elif ui_input_api.key_code_matches(ch, "q"):
-            port.quit()
+            content = ui_dialog_api.exit_confirm_content()
+            if port.dialog_workflow_controller().run_confirm_dialog(port, content):
+                port.quit()
         elif ch == 27:
             self._handle_escape(port)
         else:
@@ -309,7 +316,9 @@ class MainKeyController:
         if job_api.has_active_job(port.active_job, port.board_job):
             port.status = "Command is running; use q after it finishes or open the command screen to stop it"
             return
-        if port.dialog_workflow_controller().run_confirm_dialog(port, ui_dialog_api.exit_confirm_content()):
+        # A terminal can send Alt+Enter as Escape followed by Enter.
+        content = ui_dialog_api.exit_confirm_content(enter_confirms=False)
+        if port.dialog_workflow_controller().run_confirm_dialog(port, content):
             port.quit()
 
 

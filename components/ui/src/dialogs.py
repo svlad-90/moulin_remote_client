@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import curses
 from dataclasses import dataclass
 
 from components.ui.src import input as ui_input
@@ -17,6 +18,8 @@ class ConfirmContent:
     subject: str
     details: str
     footer: str
+    ctrl_c_confirms: bool = False
+    enter_confirms: bool = True
 
 
 @dataclass(frozen=True)
@@ -52,13 +55,18 @@ def stop_running_confirm_content(label: str) -> ConfirmContent:
     )
 
 
-def exit_confirm_content() -> ConfirmContent:
+def exit_confirm_content(*, ctrl_c_confirms: bool = False, enter_confirms: bool = True) -> ConfirmContent:
+    accept = "Enter/y" if enter_confirms else "y"
+    if ctrl_c_confirms:
+        accept = f"Ctrl+C or {accept}"
     return ConfirmContent(
         title="Exit",
         warning="Leave the Moulin client?",
-        subject="No remote process is stopped by exiting the menu.",
-        details="If a command was started from this screen, it is stopped only from its command screen.",
-        footer="Enter/y: exit | n/q/Esc: stay",
+        subject="Open terminal sessions will be closed.",
+        details="Use the command screen to stop any running build or board job.",
+        footer=f"{accept}: exit | n/q/Esc: stay",
+        ctrl_c_confirms=ctrl_c_confirms,
+        enter_confirms=enter_confirms,
     )
 
 
@@ -72,10 +80,14 @@ def disconnect_confirm_content(title: str, subject: str) -> ConfirmContent:
     )
 
 
-def confirm_key_result(text: str, ch: int) -> bool | None:
-    if ui_input.key_matches_text(text, "y") or ch in (10, 13):
+def confirm_key_result(
+    text: str, ch: int, *, ctrl_c_confirms: bool = False, enter_confirms: bool = True,
+) -> bool | None:
+    if ch == 3:
+        return ctrl_c_confirms
+    if ui_input.key_matches_text(text, "y") or (enter_confirms and ch in (10, 13, curses.KEY_ENTER)):
         return True
-    if ui_input.key_matches_text(text, "n", "q") or ch in (27, 3):
+    if ui_input.key_matches_text(text, "n", "q") or ch == 27:
         return False
     return None
 

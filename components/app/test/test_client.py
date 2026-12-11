@@ -75,10 +75,10 @@ class FakeTerminalPort:
     def __init__(self) -> None:
         self.flow_control_calls: list[str] = []
 
-    def disable_software_flow_control(self) -> None:
+    def configure_input_keys(self) -> None:
         self.flow_control_calls.append("disable")
 
-    def restore_software_flow_control(self) -> None:
+    def restore_input_keys(self) -> None:
         self.flow_control_calls.append("restore")
 
 

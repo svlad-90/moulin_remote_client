@@ -115,20 +115,32 @@ class FakePort:
 
 
 class TerminalPortControllerTests(unittest.TestCase):
-    def test_ctrl_s_reaches_tui_while_session_is_active(self) -> None:
+    def test_control_keys_reach_tui_while_session_is_active(self) -> None:
         controller = terminal_port.terminal_port_controller()
         controller._input_fd = 42
-        original = [0x100 | termios.IXON, 0, 0, 0, 0, 0, []]
+        control_chars = [b"\x00"] * termios.NCCS
+        control_chars[termios.VSUSP] = b"\x1a"
+        control_chars[termios.VINTR] = b"\x03"
+        control_chars[termios.VQUIT] = b"\x1c"
+        original = [0x100 | termios.IXON, 0, 0, termios.ISIG, 0, 0, control_chars]
 
         with (
             patch("components.ui.src.terminal_port.termios.tcgetattr", return_value=original.copy()),
             patch("components.ui.src.terminal_port.termios.tcsetattr") as set_attributes,
+            patch("components.ui.src.terminal_port.os.fpathconf", return_value=0),
         ):
-            controller.disable_software_flow_control()
-            controller.restore_software_flow_control()
+            controller.configure_input_keys()
+            controller.restore_input_keys()
 
         disabled = set_attributes.call_args_list[0].args[2]
         self.assertEqual(disabled[0] & termios.IXON, 0)
+        self.assertEqual(disabled[6][termios.VSUSP], b"\x00")
+        self.assertEqual(disabled[6][termios.VINTR], b"\x00")
+        self.assertEqual(disabled[6][termios.VQUIT], b"\x00")
+        self.assertEqual(disabled[3], termios.ISIG)
+        self.assertEqual(original[6][termios.VINTR], b"\x03")
+        self.assertEqual(original[6][termios.VQUIT], b"\x1c")
+        self.assertEqual(original[6][termios.VSUSP], b"\x1a")
         self.assertEqual(set_attributes.call_args_list[1].args[2], original)
 
     def test_configure_escape_delay_keeps_escape_responsive(self) -> None:
