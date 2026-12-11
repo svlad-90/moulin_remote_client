@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from components.build_runtime.api import runtime as runtime_api
 from components.config.api.store import config_store
@@ -39,6 +39,7 @@ class FakeTerminalSession:
         self.calls: list[str] = []
         self.commands: list[list[str]] = []
         self.directory_paths: list[str] = []
+        self.tab_labels: list[str] = []
 
     def open_remote_shell(self, _port: Any) -> None:
         self.calls.append("remote")
@@ -56,9 +57,10 @@ class FakeTerminalSession:
     def open_board_host_directory_shell(self, _port: Any, title: str, _path: str) -> None:
         self.calls.append(f"board-dir:{title}")
 
-    def open_command_shell(self, _port: Any, title: str, _details: list[str], command: list[str]) -> None:
+    def open_command_shell(self, _port: Any, title: str, _details: list[str], command: list[str], *, tab_label: str) -> None:
         self.calls.append(f"command:{title}")
         self.commands.append(command)
+        self.tab_labels.append(tab_label)
 
 
 class FakeConfigWorkflow:
@@ -464,7 +466,7 @@ class MainMenuBuilderTests(unittest.TestCase):
             self.assertIn("Flash UFS image", flashing_labels)
             self.assertNotIn("Flash bootloaders from local file", flashing_labels)
             self.assertNotIn("Flash UFS image from local file", flashing_labels)
-            self.assertEqual(flashing_host_labels, ["Open build host shell", "Open board host shell"])
+            self.assertEqual(flashing_host_labels, ["Open board host shell", "Open build host shell"])
             flashing_order = [
                 (item.group, item.label)
                 for item in menu_items
@@ -497,6 +499,14 @@ class MainMenuBuilderTests(unittest.TestCase):
 
             self.assertIn("Open board serial console", board_labels)
             self.assertIn("Open U-Boot console", board_labels)
+            confirmations = {
+                item.label: item.confirm
+                for item in menu_items
+                if item.group in {"flashing / hosts", "flashing / board"}
+            }
+            self.assertFalse(confirmations["Open board host shell"])
+            self.assertFalse(confirmations["Open board serial console"])
+            self.assertTrue(confirmations["Open U-Boot console"])
             self.assertIn("Restart board", board_labels)
             self.assertIn("Turn off board", board_labels)
             self.assertNotIn("Turn on board", board_labels)
@@ -3133,6 +3143,15 @@ class MainMenuBuilderTests(unittest.TestCase):
             self.assertIn("x5h_boot", app.terminal_session.commands[2][-1])
             self.assertIn("serial.serial_for_url", app.terminal_session.commands[2][-1])
             self.assertIn("managed serial endpoint auto", app.terminal_session.commands[2][-1])
+            self.assertEqual(app.terminal_session.tab_labels[0], "build · SSH")
+
+            app.terminals = Mock()
+            next(item for item in menu_items if item.label == "Open board serial console").handler(app)
+            next(item for item in menu_items if item.label == "Open U-Boot console").handler(app)
+            self.assertEqual(
+                [call.args[1] for call in app.terminals.open.call_args_list],
+                ["board-1 · UART", "board-1 · UART"],
+            )
 
     def test_docker_menu_items_follow_preflight_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

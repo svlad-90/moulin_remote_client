@@ -11,6 +11,7 @@
 - [Screenshot Tour](#screenshot-tour)
 - [Quick Start](#quick-start)
 - [Main Menu](#main-menu)
+- [Interactive Terminals](#interactive-terminals)
 - [Configuration Model](#configuration-model)
 - [Environment Overrides](#environment-overrides)
 - [Source Mapping Workflow](#source-mapping-workflow)
@@ -167,6 +168,8 @@ components/
   plugins/                           # plugin discovery, capabilities, and custom views
   remote/                            # build-host commands
   sync/                              # mapping sync and explicit mapped-file copy
+  terminal/                          # one terminal session, screen, and keyboard input
+  terminal_multiplexer/              # terminal tabs and session switching
   ui/                                # curses rendering/session state
 workspace/                           # local runtime state, ignored by Git
 ```
@@ -195,6 +198,7 @@ Local machine:
 - Python packages:
   - `PyYAML`, imported as `yaml`, for Moulin manifest parsing.
   - `pyserial`, imported as `serial`, for the vendored flashing helper.
+  - `pyte` for rendering interactive terminal output.
 
 Build host:
 
@@ -219,7 +223,7 @@ environment, then run the entry point from the tool directory:
 
 ```sh
 cd moulin_remote_client
-python3 -m pip install PyYAML pyserial
+python3 -m pip install -r requirements.txt
 ./moulin_remote_client.py menu
 ```
 
@@ -360,6 +364,37 @@ host and still use previously copied board artifacts.
 When only the Git ref mismatches, **Checkout project Git ref** is shown and
 build/sync actions are blocked until the checkout is repaired. Board flashing
 actions remain available because they can use already copied artifacts.
+
+## Interactive Terminals
+
+Open a build-host shell, a shell in the remote Git checkout, a Docker shell,
+a board-host shell, or a board serial or U-Boot console from its menu action.
+The session opens full screen and accepts input immediately. Tab labels show
+the machine and protocol, such as `build-host · SSH` or `board · UART`.
+Multiple sessions with the same label get numbered tabs.
+
+Press `Ctrl+Z` in the main menu to open the controls for existing sessions.
+Press `Ctrl+Z` while typing in a terminal to show the same controls.
+
+| Key in terminal controls | Action |
+| --- | --- |
+| `Ctrl+Z` | Return to the menu you came from and keep the sessions running. |
+| `←` / `→` | Switch tabs and stay in the controls. |
+| `Enter` | Focus the selected terminal for typing. |
+| `D` | Ask to close the selected session. The controls stay open while other tabs remain. |
+| `Z` | Send a literal `Ctrl+Z` to the selected session. |
+
+`D` and `Z` also work on the Russian layout using the same physical keys
+(`В` and `Я`). While typing, `Ctrl+C` and `Ctrl+\` go to the active
+session. Full-screen programs such as `htop` use a separate screen buffer so
+the shell output and cursor reappear when the program exits.
+
+Sessions stay open while you switch the active board or host profile. When a
+shell exits, for example after `Ctrl+D` at an empty shell prompt, the tab shows
+the exit status. Press `Enter` in that terminal to close its tab and return
+to the menu where it was opened. Close an open UART session before restarting
+the same board or opening its U-Boot console. Both operations need the same
+serial port.
 
 ## Configuration Model
 
@@ -900,9 +935,16 @@ Common TUI keys:
 | Arrow keys / `j` / `k` | Move selection. |
 | `Enter` | Run selected action or edit selected field. |
 | `Space` | Toggle/select where supported. |
-| `Esc` / `q` | Cancel or go back. |
+| `Esc` / `q` | Cancel or go back in dialogs and configuration screens. In the main menu, request exit. |
+| `Ctrl+C` | Request exit from the main menu. Press it again in the confirmation dialog to exit. |
+| `Ctrl+Z` | Open [terminal controls](#interactive-terminals). |
 | `f` | Focus logs. |
 | `Home` / `End` / Page keys | Navigate long lists/logs where supported. |
+
+In the main menu, `q` (or `й` on a Russian layout) always asks before
+exiting. Confirm with `Enter` or `Y`, or cancel with `Esc` or `q`.
+If you opened the exit dialog with `Esc`, confirm with `Y`. Exiting Moulin
+closes its terminal sessions.
 
 Configuration screens show the currently available key hints in the footer.
 

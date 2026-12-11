@@ -14,6 +14,7 @@ from components.board.api import workflow as board_workflow_api
 from components.board_types.api import base as board_type_base_api
 from components.build_runtime.api import runtime as config_runtime_api
 from components.config.api import accessors as config_accessors
+from components.config.api import profiles as config_profiles
 from components.moulin.api import manifest as moulin_manifest_api
 from components.project.api import selection as project_selection_api
 from components.remote.api import transport
@@ -67,6 +68,7 @@ class MainMenuCommandItemsService:
         self.product_update_force_sync = False
 
     def build_items(self, app: Any) -> list[MenuItem]:
+        board_items = self.board_action_items(app)
         items = [
             MenuItem(
                 "Open build host shell",
@@ -225,6 +227,7 @@ class MainMenuCommandItemsService:
                 confirm=True,
                 requires_remote=True,
             ),
+            *(item for item in board_items if item.group == "flashing / hosts"),
             MenuItem(
                 "Open build host shell",
                 "flashing / hosts",
@@ -255,11 +258,7 @@ class MainMenuCommandItemsService:
                 allow_during_job=True,
             ),
         ]
-        board_items = self.board_action_items(app)
-        board_host_items = [item for item in board_items if item.group == "flashing / hosts"]
-        board_other_items = [item for item in board_items if item.group != "flashing / hosts"]
-        items.extend(board_host_items)
-        items.extend(board_other_items)
+        items.extend(item for item in board_items if item.group != "flashing / hosts")
         items.extend([
             MenuItem(
                 "Sync mapped files",
@@ -456,6 +455,7 @@ class MainMenuCommandItemsService:
                     app.config,
                     docker_image=app.docker_image,
                 ),
+                tab_label=f"{config_accessors.remote_label_for_config(app.config)} · SSH",
             ),
             requires_remote=True,
             requires_project=True,
@@ -2529,6 +2529,9 @@ done
     def run_board_action(self, app: Any, action_id: str) -> Any:
         if action_id == "flash_single_ipl":
             return self.run_single_ipl_menu(app)
+        if action_id == "ownership_release" and hasattr(app, "terminals"):
+            board = config_profiles.active_board(app.config)
+            app.terminals.release_uart(str(board.get("id") or board.get("name") or ""))
         return self.board_command_workflow.run_board_action(
             app.config,
             action_id,
@@ -2700,6 +2703,20 @@ done
         commands = self.board_action_commands(app, action_id)
         if not commands:
             return
+        if hasattr(app, "terminals") and action_id in {"open_board_serial_console", "open_uboot_console"}:
+            board = config_profiles.active_board(app.config)
+            board_id = str(board.get("id") or board.get("name") or "")
+            host = config_accessors.board_host_spec_for_config(app.config)
+            endpoint = config_accessors.board_console_device_for_config(app.config)
+            label = config_accessors.board_label_for_config(app.config)
+            command = commands[0] if len(commands) == 1 else [
+                "sh", "-c", " && ".join(shlex.join(argv) for argv in commands),
+            ]
+            app.terminals.open(
+                app, f"{label} · UART", command,
+                uart=(host, endpoint or "auto"), board_id=board_id,
+            )
+            return
         app.terminal_session_controller().open_command_shell(
             app,
             title,
@@ -2708,6 +2725,7 @@ done
                 "sudo may ask for the board-host password once.",
             ],
             commands[-1],
+            tab_label=f"{config_accessors.board_access_host_label_for_config(app.config)} · SSH",
         )
 
 

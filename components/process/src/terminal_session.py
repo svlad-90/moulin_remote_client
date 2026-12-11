@@ -25,6 +25,8 @@ class TerminalSessionController:
         run_remote_shell: Callable[[], int],
         run_board_shell: Callable[[], int],
         run_command: Callable[[list[str]], int],
+        remote_shell_command: Callable[[], list[str]] | None = None,
+        board_shell_command: Callable[[], list[str]] | None = None,
     ) -> None:
         self.config = config
         self.suspend_tui = suspend_tui
@@ -34,6 +36,8 @@ class TerminalSessionController:
         self.run_remote_shell = run_remote_shell
         self.run_board_shell = run_board_shell
         self.run_command = run_command
+        self.remote_shell_command = remote_shell_command
+        self.board_shell_command = board_shell_command
 
     def run_local_callable(self, port: Any, title: str, callback: Callable[[], None]) -> None:
         self.suspend_tui()
@@ -53,6 +57,11 @@ class TerminalSessionController:
             self.restore_tui()
 
     def open_remote_shell(self, port: Any) -> None:
+        if hasattr(port, "terminals") and self.remote_shell_command is not None:
+            command = self.remote_shell_command()
+            label = config_accessor_api.remote_label_for_config(self.config)
+            port.terminals.open(port, f"{label} · SSH", command)
+            return
         self.suspend_tui()
         try:
             self.write_line()
@@ -69,6 +78,11 @@ class TerminalSessionController:
             self.restore_tui()
 
     def open_board_shell(self, port: Any) -> None:
+        if hasattr(port, "terminals") and self.board_shell_command is not None:
+            command = self.board_shell_command()
+            label = config_accessor_api.board_access_host_label_for_config(self.config)
+            port.terminals.open(port, f"{label} · SSH", command)
+            return
         self.suspend_tui()
         try:
             self.write_line()
@@ -94,29 +108,39 @@ class TerminalSessionController:
             title,
             ["local directory", str(path)],
             ["bash", "-lc", script],
+            tab_label="Local · SH",
         )
 
     def open_build_host_directory_shell(self, port: Any, title: str, path: str) -> None:
         host = config_accessor_api.remote_spec_for_config(self.config)
+        host_label = config_accessor_api.remote_label_for_config(self.config)
         command = f"cd {shlex.quote(path)} && exec bash -l"
         self.open_command_shell(
             port,
             title,
             [f"build host: {host}", f"cwd: {path}"],
             transport.ssh_command(host, command, tty="-t"),
+            tab_label=f"{host_label} · SSH",
         )
 
     def open_board_host_directory_shell(self, port: Any, title: str, path: str) -> None:
         host = config_accessor_api.board_host_spec_for_config(self.config)
+        host_label = config_accessor_api.board_access_host_label_for_config(self.config)
         command = f"cd {shlex.quote(path)} && exec bash -l"
         self.open_command_shell(
             port,
             title,
             [f"board host: {host}", f"cwd: {path}"],
             transport.ssh_command(host, command, tty="-t"),
+            tab_label=f"{host_label} · SSH",
         )
 
-    def open_command_shell(self, port: Any, title: str, lines: list[str], command: list[str]) -> None:
+    def open_command_shell(
+        self, port: Any, title: str, lines: list[str], command: list[str], *, tab_label: str,
+    ) -> None:
+        if hasattr(port, "terminals"):
+            port.terminals.open(port, tab_label, command)
+            return
         self.suspend_tui()
         try:
             self.write_line()
@@ -143,6 +167,8 @@ def terminal_session_controller(
     run_remote_shell: Callable[[], int],
     run_board_shell: Callable[[], int],
     run_command: Callable[[list[str]], int],
+    remote_shell_command: Callable[[], list[str]] | None = None,
+    board_shell_command: Callable[[], list[str]] | None = None,
 ) -> TerminalSessionController:
     return TerminalSessionController(
         config,
@@ -153,4 +179,6 @@ def terminal_session_controller(
         run_remote_shell=run_remote_shell,
         run_board_shell=run_board_shell,
         run_command=run_command,
+        remote_shell_command=remote_shell_command,
+        board_shell_command=board_shell_command,
     )

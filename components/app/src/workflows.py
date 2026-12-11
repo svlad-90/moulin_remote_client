@@ -183,6 +183,8 @@ class AppWorkflowController:
             run_remote_shell=lambda: self.remote_command_workflow.run_interactive_shell(port.config, self.subprocess_call),
             run_board_shell=lambda: self.board_session_service.run_interactive_shell(port.config, self.subprocess_call),
             run_command=self.subprocess_call,
+            remote_shell_command=lambda: self.remote_command_workflow.interactive_shell_command(port.config),
+            board_shell_command=lambda: self.board_session_service.interactive_shell_command_for_config(port.config),
         )
 
     def run_sync_screen(self, port: Any) -> None:

@@ -372,6 +372,32 @@ class MainKeyControllerTests(unittest.TestCase):
         self.assertEqual(port.dialog_workflow.calls, 1)
         self.assertEqual(port.quit_calls, 1)
 
+    def test_ctrl_c_confirms_even_when_a_job_is_running(self) -> None:
+        port = FakePort()
+        port.active_job = {"process": object()}
+        port.dialog_workflow.result = False
+
+        main_keys.main_key_controller().handle_key(port, 3)
+
+        self.assertEqual(port.dialog_workflow.calls, 1)
+        self.assertEqual(port.quit_calls, 0)
+
+    def test_quit_key_requires_confirmation(self) -> None:
+        controller = main_keys.main_key_controller()
+        port = FakePort()
+        port.dialog_workflow.result = False
+
+        controller.handle_key(port, ord("q"))
+
+        self.assertEqual(port.dialog_workflow.calls, 1)
+        self.assertEqual(port.quit_calls, 0)
+
+        port.dialog_workflow.result = True
+        controller.handle_key(port, ord("q"))
+
+        self.assertEqual(port.dialog_workflow.calls, 2)
+        self.assertEqual(port.quit_calls, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

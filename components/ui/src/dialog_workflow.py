@@ -32,7 +32,10 @@ class DialogWorkflowController:
         )
         while True:
             ch = port.read_key()
-            result = ui_dialog_api.confirm_key_result(ui_input_api.key_code_to_text(ch), ch)
+            result = ui_dialog_api.confirm_key_result(
+                ui_input_api.key_code_to_text(ch), ch,
+                ctrl_c_confirms=content.ctrl_c_confirms, enter_confirms=content.enter_confirms,
+            )
             if result is True:
                 self.close_confirm(port)
                 return True

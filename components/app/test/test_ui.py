@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 from components.app.api import ui
+from components.ui.api.input import encode_text_key
 
 
 class FakePort:
@@ -38,11 +39,39 @@ class AppUiControllerTests(unittest.TestCase):
             confirm_action=Mock(return_value=True),
         )
 
+    def test_close_key_works_in_both_layouts_outside_console_input(self) -> None:
+        controller = self.make_controller(Path("/tmp"))
+        port = FakePort()
+        port.active_menu_tab = "build"
+        port.terminals = Mock(expanded=True, command_pending=True, active=Mock(label="Board · SSH"))
+        with patch.object(controller, "confirm_action", return_value=True) as confirm:
+            for key in ("d", "D", "в", "В"):
+                with self.subTest(key=key):
+                    confirm.reset_mock()
+                    port.terminals.close_selected.reset_mock()
+                    controller.handle_main_key(port, encode_text_key(key))
+                    confirm.assert_called_once()
+                    self.assertEqual(confirm.call_args.args[1].subject, "Board · SSH")
+                    port.terminals.close_selected.assert_called_once_with(port)
+            port.terminals.handle_key.assert_not_called()
+
+            confirm.return_value = False
+            port.terminals.close_selected.reset_mock()
+            controller.handle_main_key(port, encode_text_key("в"))
+            port.terminals.close_selected.assert_not_called()
+
+            confirm.reset_mock()
+            port.terminals.command_pending = False
+            controller.handle_main_key(port, encode_text_key("в"))
+            confirm.assert_not_called()
+            port.terminals.handle_key.assert_called_once_with(port, encode_text_key("в"))
+
     def test_build_items_owns_main_menu_construction(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_dir = Path(tmpdir)
             controller = self.make_controller(app_dir)
             port = FakePort()
+            port.terminals = Mock()
             menu_builder = Mock()
             menu_builder.build_items.return_value = ["item"]
 
