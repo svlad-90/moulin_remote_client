@@ -78,6 +78,13 @@ class TerminalMultiplexer:
     def expanded(self) -> bool:
         return self._fullscreen_origin is not None
 
+    @property
+    def typing_session(self) -> TerminalSession | None:
+        active = self.active
+        if self.expanded and not self.command_pending and active is not None and active.session.exit_code is None:
+            return active.session
+        return None
+
     def _set_fullscreen(self, origin: MenuOrigin | None) -> None:
         self._fullscreen_origin = origin
         with suppress(curses.error):

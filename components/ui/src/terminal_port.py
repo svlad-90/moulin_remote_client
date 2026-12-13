@@ -13,6 +13,8 @@ import termios
 from typing import Any
 
 from components.jobs.api import jobs as job_api
+from components.terminal.api.session import TerminalSession
+from components.terminal_multiplexer.api.controller import CONTROLS_KEY
 from components.ui.api import input as ui_input
 from components.ui.api import layout as ui_layout
 from components.ui.api import text as ui_text
@@ -30,6 +32,10 @@ class TerminalPortController:
         except (AttributeError, OSError, ValueError):
             self._input_fd = None
         self._saved_input_termios: list[Any] | None = None
+        self._menu_input_termios: list[Any] | None = None
+        self._console_modes: tuple[frozenset[int], bool] | None = None
+        self._paste_tail = bytearray()
+        self._in_paste = False
 
     def configure_input_keys(self) -> None:
         """Keep terminal signal and flow-control keys available as input."""
@@ -51,6 +57,7 @@ class TerminalPortController:
 
     def restore_input_keys(self) -> None:
         """Restore terminal input settings after the curses session."""
+        self._restore_menu_input()
         if self._input_fd is None or self._saved_input_termios is None:
             return
         saved = self._saved_input_termios
@@ -131,6 +138,11 @@ class TerminalPortController:
 
     def wait_for_key_or_job_event(self, port: Any, timeout: float | None) -> int:
         """Wait for terminal input or a background-job notification."""
+        terminals = getattr(port, "terminals", None)
+        session = terminals.typing_session if terminals is not None else None
+        if session is not None and self._input_fd is not None and self._enable_console_input(self._input_fd):
+            return self._wait_for_console_input(port, self._input_fd, session, timeout)
+        self._restore_menu_input()
         port.screen.timeout(0)
         ch = self.read_key(port)
         if ch != -1:
@@ -151,6 +163,97 @@ class TerminalPortController:
             port.screen.timeout(-1)
             return self.read_key(port)
         return -1
+
+    def _enable_console_input(self, fd: int) -> bool:
+        if self._menu_input_termios is not None:
+            return True
+        try:
+            current = termios.tcgetattr(fd)
+            settings = current.copy()
+            settings[0] &= ~(
+                termios.IGNBRK | termios.BRKINT | termios.PARMRK | termios.ISTRIP
+                | termios.INLCR | termios.IGNCR | termios.ICRNL | termios.IXON | termios.IXOFF
+            )
+            settings[3] &= ~(termios.ECHO | termios.ICANON | termios.IEXTEN | termios.ISIG)
+            settings[6] = current[6].copy()
+            settings[6][termios.VMIN] = 0
+            settings[6][termios.VTIME] = 0
+            termios.tcsetattr(fd, termios.TCSANOW, settings)
+        except termios.error:
+            return False
+        self._menu_input_termios = current
+        return True
+
+    def _restore_menu_input(self) -> None:
+        if self._input_fd is None or self._menu_input_termios is None:
+            return
+        saved = self._menu_input_termios
+        self._menu_input_termios = None
+        self._paste_tail.clear()
+        self._in_paste = False
+        try:
+            termios.tcsetattr(self._input_fd, termios.TCSANOW, saved)
+            if self._console_modes is not None:
+                # Restore the modes curses uses to read its own navigation keys.
+                keypad = curses.tigetstr("smkx") or b""
+                sys.stdout.write("\x1b[?1004;2004l" + keypad.decode("ascii"))
+                sys.stdout.flush()
+        except (OSError, termios.error, curses.error):
+            pass
+        self._console_modes = None
+
+    def _sync_console_modes(self, session: TerminalSession) -> None:
+        modes, application_keypad = session.keyboard_modes()
+        if (modes, application_keypad) == self._console_modes:
+            return
+        sequences = [f"\x1b[?{mode}{'h' if mode in modes else 'l'}" for mode in (1, 1004, 2004)]
+        sequences.append("\x1b=" if application_keypad else "\x1b>")
+        sys.stdout.write("".join(sequences))
+        sys.stdout.flush()
+        self._console_modes = modes, application_keypad
+
+    def _wait_for_console_input(self, port: Any, fd: int, session: TerminalSession, timeout: float | None) -> int:
+        self._sync_console_modes(session)
+        # curses normally checks for resize while reading a key.
+        with_size = os.get_terminal_size(fd)
+        if with_size.lines and with_size.columns and port.screen.getmaxyx() != (with_size.lines, with_size.columns):
+            curses.resizeterm(with_size.lines, with_size.columns)
+        try:
+            ready, _, _ = select.select([self._event_read_fd, fd], [], [], timeout)
+            if self._event_read_fd in ready:
+                self._drain_job_events()
+                return job_api.JOB_STATE_WAKE_KEY
+            if fd in ready:
+                return self._forward_console_input(fd, session)
+        except InterruptedError:
+            pass
+        return -1
+
+    def _forward_console_input(self, fd: int, session: TerminalSession) -> int:
+        data = bytearray()
+        control = -1
+        bracketed_paste = self._console_modes is not None and 2004 in self._console_modes[0]
+        # Stop reading at Ctrl+Z so subsequent bytes remain available to curses.
+        for _ in range(4096):
+            byte = os.read(fd, 1)
+            if not byte:
+                break
+            if byte[0] == CONTROLS_KEY and not self._in_paste:
+                control = CONTROLS_KEY
+                break
+            if bracketed_paste:
+                self._paste_tail.extend(byte)
+                del self._paste_tail[:-6]
+                if self._paste_tail == b"\x1b[200~":
+                    self._in_paste = True
+                elif self._paste_tail == b"\x1b[201~":
+                    self._in_paste = False
+            data.extend(byte)
+        if data:
+            session.send(bytes(data))
+        if control != -1:
+            self._restore_menu_input()
+        return control
 
     def close_job_event_channel(self) -> None:
         """Close the wakeup pipe owned by this terminal controller."""

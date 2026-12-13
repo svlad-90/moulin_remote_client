@@ -21,6 +21,7 @@ from pyte.screens import Char  # type: ignore[import-untyped]
 
 # pyte shifts DEC private mode numbers by five bits.
 _APPLICATION_CURSOR_KEYS = 1 << 5
+_FORWARDED_INPUT_MODES = frozenset({1, 1004, 2004})
 
 _CURSOR_KEYS = {
     curses.KEY_UP: b"A", curses.KEY_DOWN: b"B",
@@ -47,6 +48,15 @@ class _Screen(pyte.HistoryScreen):
         self.reply(data.encode())
 
 
+class _TerminalStream(pyte.ByteStream):
+    escape = {
+        **pyte.ByteStream.escape,
+        "=": "application_keypad",
+        ">": "normal_keypad",
+    }
+    events = pyte.ByteStream.events | {"application_keypad", "normal_keypad"}
+
+
 class _TerminalScreen:
     """Route parsed terminal events to the normal or alternate screen."""
 
@@ -54,6 +64,14 @@ class _TerminalScreen:
         self._normal = _Screen(columns, rows, reply, history=1000)
         self._alternate: _Screen | None = None
         self.active = self._normal
+        self.input_modes: set[int] = set()
+        self.keypad_application = False
+
+    def application_keypad(self) -> None:
+        self.keypad_application = True
+
+    def normal_keypad(self) -> None:
+        self.keypad_application = False
 
     def __getattr__(self, name: str) -> Callable[..., None]:
         if name not in pyte.Stream.events:
@@ -73,9 +91,13 @@ class _TerminalScreen:
     def reset(self) -> None:
         self.active = self._normal
         self._alternate = None
+        self.input_modes.clear()
+        self.keypad_application = False
         self.active.reset()
 
     def set_mode(self, *modes: int, private: bool = False) -> None:
+        if private:
+            self.input_modes.update(_FORWARDED_INPUT_MODES.intersection(modes))
         for mode in modes:
             if private and mode in (47, 1047, 1049):
                 if self.active is self._normal:
@@ -91,6 +113,8 @@ class _TerminalScreen:
                 self.active.set_mode(mode, private=private)
 
     def reset_mode(self, *modes: int, private: bool = False) -> None:
+        if private:
+            self.input_modes.difference_update(modes)
         for mode in modes:
             if private and mode in (47, 1047, 1049):
                 self.active = self._normal
@@ -108,10 +132,11 @@ class TerminalSession:
     def __init__(self, argv: Sequence[str], columns: int, rows: int) -> None:
         self._lock = threading.RLock()
         self._stop = threading.Event()
+        self._pending_input = bytearray()
         self._master, slave = pty.openpty()
         try:
             self._display = _TerminalScreen(columns, rows, self.send)
-            self._stream = pyte.ByteStream(self._display)
+            self._stream = _TerminalStream(self._display)
             self._set_size(slave, columns, rows)
             os.set_blocking(self._master, False)
             # Popen establishes the session. Its child acquires the controlling
@@ -139,7 +164,12 @@ class TerminalSession:
         fd = self._master
         try:
             while not self._stop.is_set():
-                ready, _, _ = select.select([fd], [], [], 0.1)
+                with self._lock:
+                    writers = [fd] if self._pending_input else []
+                ready, writable, _ = select.select([fd], writers, [], 0.1)
+                if writable:
+                    with self._lock:
+                        self._flush_input()
                 if not ready:
                     continue
                 try:
@@ -162,10 +192,23 @@ class TerminalSession:
     def send(self, data: bytes) -> None:
         with self._lock:
             if self._master >= 0:
-                try:
-                    os.write(self._master, data)
-                except OSError:
-                    pass
+                self._pending_input.extend(data)
+                self._flush_input()
+
+    def _flush_input(self) -> None:
+        try:
+            written = os.write(self._master, self._pending_input)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError:
+            self._pending_input.clear()
+        else:
+            del self._pending_input[:written]
+
+    def keyboard_modes(self) -> tuple[frozenset[int], bool]:
+        """Return the input modes requested by the program in this session."""
+        with self._lock:
+            return frozenset(self._display.input_modes), self._display.keypad_application
 
     def send_key(self, key: int | str) -> None:
         """Send a TUI key using this session's terminal mode."""
