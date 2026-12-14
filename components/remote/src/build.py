@@ -408,6 +408,56 @@ if not build_dirs:
             force=force,
         )
 
+    def moulin_git_fetch_command(
+        self, config: dict[str, Any], *, docker_image: str
+    ) -> list[str]:
+        script = """\
+set -eu
+if [ ! -f build.ninja ]; then
+    printf '%s\\n' 'build.ninja is missing. Enable Regenerate Moulin/Ninja.' >&2
+    exit 1
+fi
+
+targets=$(ninja -t targets rule git_checkout)
+if [ -z "$targets" ]; then
+    printf '%s\\n' 'No Moulin Git checkout targets found.'
+    exit 0
+fi
+mapfile -t checkout_targets <<< "$targets"
+
+export MRC_GIT_BIN
+MRC_GIT_BIN=$(command -v git)
+wrapper_dir=$(mktemp -d)
+trap 'rm -r -- "$wrapper_dir"' EXIT
+cat > "$wrapper_dir/git" <<'GIT_WRAPPER'
+#!/bin/bash
+set -eu
+# Moulin emits: git -C <directory> checkout [options] <revision>
+if [ "$#" -ge 4 ] && [ "$1" = -C ] && [ "$3" = checkout ]; then
+    repository=$2
+    revision=${@: -1}
+    if ! "$MRC_GIT_BIN" -C "$repository" rev-parse --verify --quiet --end-of-options "$revision^{commit}" >/dev/null; then
+        printf 'Fetching %s in %s\\n' "$revision" "$repository"
+        if [[ $revision =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]]; then
+            "$MRC_GIT_BIN" -C "$repository" fetch --no-tags origin "$revision"
+        else
+            "$MRC_GIT_BIN" -C "$repository" fetch origin
+        fi
+    fi
+fi
+exec "$MRC_GIT_BIN" "$@"
+GIT_WRAPPER
+chmod 0700 "$wrapper_dir/git"
+PATH="$wrapper_dir:$PATH" ninja -- "${checkout_targets[@]}"
+"""
+        project_dir = config_accessors.remote_project_dir_for_config(config)
+        return self.session_service.remote_shell_command(
+            config_accessors.remote_spec_for_config(config),
+            project_dir,
+            self.product_docker_command(project_dir, docker_image, script, tty=True),
+            tty="-tt",
+        )
+
     def run_moulin_for_config(
         self,
         config: dict[str, Any],

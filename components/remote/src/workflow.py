@@ -164,6 +164,11 @@ class RemoteCommandWorkflowService:
             force=force,
         )
 
+    def moulin_git_fetch_command(
+        self, config: dict[str, Any], *, docker_image: str
+    ) -> list[str]:
+        return self.build_service.moulin_git_fetch_command(config, docker_image=docker_image)
+
     def product_build_command(
         self,
         config: dict[str, Any],
