@@ -63,7 +63,7 @@ class MainMenuCommandItemsService:
         self.moulin_target_clean_index = 0
         self.artifact_source_index = 0
         self.product_update_index = 0
-        self.product_update_steps = {"checkout", "regenerate"}
+        self.product_update_steps = {"checkout", "regenerate", "git"}
         self.product_update_checkout_mode = "safe"
         self.product_update_force_sync = False
 
@@ -536,6 +536,7 @@ class MainMenuCommandItemsService:
             for step, label in (
                 ("checkout", "checkout"),
                 ("regenerate", "regenerate"),
+                ("git", "fetch Moulin Git repositories"),
                 ("sync", "force-sync" if self.product_update_force_sync else "sync"),
             )
             if step in self.product_update_steps
@@ -569,6 +570,11 @@ class MainMenuCommandItemsService:
                 "Remove a stale lock, back up changes, then reset and clean only if needed.",
             ),
             (
+                "git",
+                "Fetch Moulin Git repositories",
+                "Fetch missing revisions and check out the Git dependencies from build.ninja.",
+            ),
+            (
                 "regenerate",
                 "Regenerate Moulin/Ninja",
                 "Regenerate build.ninja from the product manifest and current build parameters.",
@@ -594,8 +600,8 @@ class MainMenuCommandItemsService:
             while True:
                 app.screen.erase()
                 height, width = app.screen.getmaxyx()
-                if height < 18 or width < 72:
-                    app.add(0, 0, "Terminal is too small. Need at least 72x18.", app.warn_attr())
+                if height < 19 or width < 72:
+                    app.add(0, 0, "Terminal is too small. Need at least 72x19.", app.warn_attr())
                     app.screen.refresh()
                     ch = app.read_key()
                     if ui_input_api.key_code_matches(ch, "q") or ch == 27:
@@ -695,6 +701,10 @@ class MainMenuCommandItemsService:
                 for step in configured_steps
                 if isinstance(step, str) and step in PRODUCT_UPDATE_STEPS
             }
+        if preferences.get("fetch_moulin_git", True):
+            self.product_update_steps.add("git")
+        else:
+            self.product_update_steps.discard("git")
         checkout_mode = preferences.get("checkout_mode")
         if (
             isinstance(checkout_mode, str)
@@ -728,6 +738,7 @@ class MainMenuCommandItemsService:
                 "steps": [step for step in PRODUCT_UPDATE_STEPS if step in selected],
                 "checkout_mode": checkout_mode,
                 "force_sync": force_sync,
+                "fetch_moulin_git": "git" in selected,
             }
 
         app.config_store.update_config(update)
@@ -752,6 +763,12 @@ class MainMenuCommandItemsService:
                     app.config,
                     docker_image=app.docker_image,
                     build_params=app.build_params,
+                )
+            )
+        if "git" in selected:
+            commands.append(
+                self.remote_command_workflow.moulin_git_fetch_command(
+                    app.config, docker_image=app.docker_image
                 )
             )
         if "sync" in selected:

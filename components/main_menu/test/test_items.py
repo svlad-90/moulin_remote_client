@@ -2696,19 +2696,21 @@ class MainMenuBuilderTests(unittest.TestCase):
             with patch.object(
                 builder.command_items,
                 "select_product_update_steps",
-                return_value=({"checkout", "regenerate", "sync"}, True, "safe"),
+                return_value=({"checkout", "regenerate", "sync", "git"}, True, "safe"),
             ):
                 update_item.handler(app)
 
             title, commands = app.workflow.command_calls[0]
             self.assertEqual(title, "Update product")
-            self.assertEqual(len(commands), 3)
+            self.assertEqual(len(commands), 4)
             self.assertIn("git fetch origin --prune", commands[0][-1])
             self.assertNotIn("git stash push", commands[0][-1])
             self.assertIn("moulin", commands[1][-1])
-            self.assertIn("repo sync --fail-fast --force-sync", commands[2][-1])
+            self.assertIn("ninja -t targets rule git_checkout", commands[2][-1])
+            self.assertIn("repo sync --fail-fast --force-sync", commands[3][-1])
             self.assertIn("-tt", commands[1])
             self.assertIn("-tt", commands[2])
+            self.assertIn("-tt", commands[3])
 
     def test_product_update_menu_selects_nested_checkout_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -2725,12 +2727,12 @@ class MainMenuBuilderTests(unittest.TestCase):
             )
             app = FakeMenuApp(
                 _config(app_dir),
-                [curses.KEY_DOWN, curses.KEY_DOWN, ord(" "), 10],
+                [curses.KEY_DOWN] * 2 + [ord(" "), 10],
             )
 
             selection = builder.command_items.select_product_update_steps(app)
 
-            self.assertEqual(selection, ({"checkout", "regenerate"}, False, "stash"))
+            self.assertEqual(selection, ({"checkout", "regenerate", "git"}, False, "stash"))
             self.assertEqual(builder.command_items.product_update_checkout_mode, "stash")
             self.assertEqual(
                 app.config["ui"]["product_update"],
@@ -2738,6 +2740,7 @@ class MainMenuBuilderTests(unittest.TestCase):
                     "steps": ["checkout", "regenerate"],
                     "checkout_mode": "stash",
                     "force_sync": False,
+                    "fetch_moulin_git": True,
                 },
             )
             self.assertEqual(len(app.saved_configs), 1)
@@ -2761,12 +2764,12 @@ class MainMenuBuilderTests(unittest.TestCase):
             )
             app = FakeMenuApp(
                 _config(app_dir),
-                [curses.KEY_DOWN] * 6 + [ord(" "), 10],
+                [curses.KEY_DOWN] * 7 + [ord(" "), 10],
             )
 
             selection = builder.command_items.select_product_update_steps(app)
 
-            self.assertEqual(selection, ({"checkout", "regenerate", "sync"}, True, "safe"))
+            self.assertEqual(selection, ({"checkout", "regenerate", "sync", "git"}, True, "safe"))
             self.assertTrue(builder.command_items.product_update_force_sync)
             sync_row = [
                 row for row in app.add_calls if "Synchronize Repo source workspaces" in row[2]
@@ -2800,12 +2803,12 @@ class MainMenuBuilderTests(unittest.TestCase):
             }
             app = FakeMenuApp(
                 config,
-                [curses.KEY_DOWN] * 5 + [ord(" "), 10],
+                [curses.KEY_DOWN] * 6 + [ord(" "), 10],
             )
 
             selection = builder.command_items.select_product_update_steps(app)
 
-            self.assertEqual(selection, ({"checkout", "regenerate"}, False, "safe"))
+            self.assertEqual(selection, ({"checkout", "regenerate", "git"}, False, "safe"))
             self.assertFalse(builder.command_items.product_update_force_sync)
 
     def test_product_update_menu_restores_persisted_options(self) -> None:
@@ -2833,7 +2836,12 @@ class MainMenuBuilderTests(unittest.TestCase):
 
             selection = builder.command_items.select_product_update_steps(app)
 
+            self.assertEqual(selection, ({"checkout", "sync", "git"}, True, "repair"))
+
+            app.screen.keys = [curses.KEY_DOWN] * 4 + [ord(" "), 10]
+            selection = builder.command_items.select_product_update_steps(app)
             self.assertEqual(selection, ({"checkout", "sync"}, True, "repair"))
+            self.assertFalse(app.config["ui"]["product_update"]["fetch_moulin_git"])
 
     def test_missing_project_workflow_exposes_prepare_and_blocks_checkout_dependent_actions(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
