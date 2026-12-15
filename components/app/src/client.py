@@ -211,7 +211,8 @@ class ClientApp:
 
     def wait_for_key_or_job_event(self, timeout: float | None) -> int:
         if self.terminals.expanded:
-            timeout = 0.08 if timeout is None else min(timeout, 0.08)
+            frame_interval = 1 / 30
+            timeout = frame_interval if timeout is None else min(timeout, frame_interval)
         return self.terminal.wait_for_key_or_job_event(self, timeout)
 
     def close_job_event_channel(self) -> None:

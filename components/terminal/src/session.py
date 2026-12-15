@@ -43,6 +43,89 @@ class _Screen(pyte.HistoryScreen):
     def __init__(self, columns: int, rows: int, reply: Callable[[bytes], None], history: int) -> None:
         super().__init__(columns, rows, history=history)
         self.reply = reply
+        self._history_end = 0
+        self._history_row: int | None = None
+        self._selection_cursor: int | None = None
+        self._selection_anchor: int | None = None
+
+    def index(self) -> None:
+        bottom = self.margins.bottom if self.margins else self.lines - 1
+        if self.cursor.y == bottom:
+            self._history_end += 1
+        super().index()
+
+    def scroll(self, delta: int | None) -> None:
+        if delta is None:
+            self._history_row = None
+            self._selection_cursor = None
+            self.clear_selection()
+            return
+        oldest = self._history_end - len(self.history.top)
+        row = self._history_end if self._history_row is None else max(oldest, self._history_row)
+        row = max(oldest, row + delta)
+        self._history_row = row if row < self._history_end else None
+
+    def clear_selection(self) -> None:
+        self._selection_anchor = None
+
+    def _selected_row(self) -> int:
+        if self._selection_cursor is not None:
+            return self._selection_cursor
+        if self._history_row is not None:
+            return self._history_row
+        return self._history_end + min(self.cursor.y, self.lines - 1)
+
+    def select(self, delta: int, *, extend: bool) -> None:
+        oldest = self._history_end - len(self.history.top)
+        newest = self._history_end + self.lines - 1
+        previous = min(newest, max(oldest, self._selected_row()))
+        if not extend:
+            self.clear_selection()
+        elif self._selection_anchor is None:
+            self._selection_anchor = previous
+        cursor = min(newest, max(oldest, previous + delta))
+        self._selection_cursor = cursor
+        start = self._history_end if self._history_row is None else max(oldest, self._history_row)
+        start = min(start, cursor)
+        start = max(start, cursor - self.lines + 1)
+        self._history_row = start if start < self._history_end else None
+
+    def _selection_bounds(self) -> tuple[int, int]:
+        cursor = self._selected_row()
+        anchor = cursor if self._selection_anchor is None else self._selection_anchor
+        start, end = sorted((anchor, cursor))
+        return max(start, self._history_end - len(self.history.top)), min(end, self._history_end + self.lines - 1)
+
+    def _row_cells(self, row: int) -> list[Char]:
+        if row < self._history_end:
+            oldest = self._history_end - len(self.history.top)
+            line = self.history.top[row - oldest]
+        else:
+            line = self.buffer[row - self._history_end]
+        return [line[x] for x in range(self.columns)]
+
+    def selection_text(self) -> str:
+        start, end = self._selection_bounds()
+        return "\n".join(
+            "".join(cell.data for cell in self._row_cells(row)).rstrip()
+            for row in range(start, end + 1)
+        )
+
+    def view(self) -> tuple[list[list[Char]], tuple[int, int] | None]:
+        # Read history without moving pyte's live screen. Incoming output can
+        # continue scrolling independently of the selected history row.
+        self.scroll(0)
+        start = self._history_end if self._history_row is None else self._history_row
+        first_selected, last_selected = self._selection_bounds()
+        rows = []
+        for row in range(start, start + self.lines):
+            cells = self._row_cells(row)
+            if self._selection_cursor is not None and first_selected <= row <= last_selected:
+                cells = [cell._replace(reverse=not cell.reverse) for cell in cells]
+            rows.append(cells)
+        cursor = self.cursor
+        position = None if self._history_row is not None or cursor.hidden else (cursor.y, cursor.x)
+        return rows, position
 
     def write_process_input(self, data: str) -> None:
         self.reply(data.encode())
@@ -61,7 +144,7 @@ class _TerminalScreen:
     """Route parsed terminal events to the normal or alternate screen."""
 
     def __init__(self, columns: int, rows: int, reply: Callable[[bytes], None]) -> None:
-        self._normal = _Screen(columns, rows, reply, history=1000)
+        self._normal = _Screen(columns, rows, reply, history=3000)
         self._alternate: _Screen | None = None
         self.active = self._normal
         self.input_modes: set[int] = set()
@@ -223,6 +306,7 @@ class TerminalSession:
             else:
                 data = _KEY_BYTES.get(key, b"")
             if data:
+                self._display.active.scroll(None)
                 self.send(data)
 
     @property
@@ -240,24 +324,34 @@ class TerminalSession:
 
     def page(self, direction: int) -> None:
         with self._lock:
-            if direction < 0:
-                self._display.active.prev_page()
-            else:
-                self._display.active.next_page()
+            screen = self._display.active
+            screen.scroll(direction * max(1, screen.lines - 1))
 
-    def snapshot(self) -> tuple[list[str], tuple[int, int] | None]:
+    def scroll(self, delta: int | None) -> None:
+        with self._lock:
+            self._display.active.scroll(delta)
+
+    def select_output(self, direction: int, *, extend: bool = False, page: bool = False) -> None:
         with self._lock:
             screen = self._display.active
-            cursor = screen.cursor
-            position = None if cursor.hidden else (cursor.y, cursor.x)
-            return screen.display, position
+            step = max(1, screen.lines - 1) if page else 1
+            screen.select(direction * step, extend=extend)
+
+    def clear_selection(self) -> None:
+        with self._lock:
+            self._display.active.clear_selection()
+
+    def selection_text(self) -> str:
+        with self._lock:
+            return self._display.active.selection_text()
+
+    def snapshot(self) -> tuple[list[str], tuple[int, int] | None]:
+        rows, cursor = self.styled_snapshot()
+        return ["".join(cell.data for cell in row) for row in rows], cursor
 
     def styled_snapshot(self) -> tuple[list[list[Char]], tuple[int, int] | None]:
         with self._lock:
-            screen = self._display.active
-            rows = [[screen.buffer[y][x] for x in range(screen.columns)] for y in range(screen.lines)]
-            cursor = screen.cursor
-            return rows, None if cursor.hidden else (cursor.y, cursor.x)
+            return self._display.active.view()
 
     def close(self) -> None:
         if self.exit_code is None:

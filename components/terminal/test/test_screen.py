@@ -2,10 +2,46 @@ import unittest
 
 import pyte  # type: ignore[import-untyped]
 
-from components.terminal.src.session import _TerminalScreen
+from components.terminal.src.session import _Screen, _TerminalScreen
 
 
 class TerminalScreenTests(unittest.TestCase):
+    def test_copy_selection_spans_colored_history_and_live_output(self) -> None:
+        screen = _Screen(10, 2, lambda _data: None, history=3)
+        stream = pyte.ByteStream(screen)
+        stream.feed(b"\x1b[31mfirst\x1b[0m\r\nsecond\r\nthird")
+        screen.select(-1, extend=True)
+        screen.select(-1, extend=True)
+        self.assertEqual(screen.selection_text(), "first\nsecond\nthird")
+        rows, _ = screen.view()
+        self.assertEqual(rows[0][0].fg, "red")
+        self.assertTrue(rows[0][0].reverse)
+        stream.feed(b"\r\nfourth")
+        self.assertEqual(screen.selection_text(), "first\nsecond\nthird")
+        screen.clear_selection()
+        self.assertEqual(screen.selection_text(), "first")
+
+    def test_scrollback_stays_at_the_selected_row_as_output_arrives(self) -> None:
+        screen = _Screen(10, 2, lambda _data: None, history=3)
+        stream = pyte.ByteStream(screen)
+        stream.feed(b"one\r\ntwo\r\nthree\r\nfour")
+        screen.scroll(-1)
+
+        def shown_rows() -> list[str]:
+            rows, cursor = screen.view()
+            self.assertIsNone(cursor)
+            return ["".join(cell.data for cell in row).rstrip() for row in rows]
+
+        self.assertEqual(shown_rows(), ["two", "three"])
+        stream.feed(b"\r\nfive\r\nsix")
+        self.assertEqual(shown_rows(), ["two", "three"])
+        stream.feed(b"\r\nseven")
+        self.assertEqual(shown_rows(), ["three", "four"])
+        screen.scroll(None)
+        rows, cursor = screen.view()
+        self.assertEqual("".join(cell.data for cell in rows[-1]).strip(), "seven")
+        self.assertIsNotNone(cursor)
+
     def test_switch_restores_normal_output_and_cursor(self) -> None:
         for mode in (47, 1047, 1049):
             with self.subTest(mode=mode):
