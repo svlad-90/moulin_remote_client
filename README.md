@@ -372,6 +372,7 @@ a board-host shell, or a board serial or U-Boot console from its menu action.
 The session opens full screen and accepts input immediately. Tab labels show
 the machine and protocol, such as `build-host · SSH` or `board · UART`.
 Multiple sessions with the same label get numbered tabs.
+Each session keeps up to 3,000 lines of scrollback.
 
 Press `Ctrl+Z` in the main menu to open the controls for existing sessions.
 Press `Ctrl+Z` while typing in a terminal to show the same controls.
@@ -380,12 +381,16 @@ Press `Ctrl+Z` while typing in a terminal to show the same controls.
 | --- | --- |
 | `Ctrl+Z` | Return to the menu you came from and keep the sessions running. |
 | `←` / `→` | Switch tabs and stay in the controls. |
-| `Enter` | Focus the selected terminal for typing. |
+| `↑` / `↓`, `Page Up` / `Page Down` | Scroll through the selected terminal's output by line or page. |
+| `Shift+↑` / `Shift+↓` | Select output lines. |
+| `C` | Copy the selection or the current line to the clipboard. |
+| `End` | Return to live output and stay in the controls. |
+| `Enter` / `Esc` | Focus the selected terminal for typing. |
 | `D` | Ask to close the selected session. The controls stay open while other tabs remain. |
 | `Z` | Send a literal `Ctrl+Z` to the selected session. |
 
-`D` and `Z` also work on the Russian layout using the same physical keys
-(`В` and `Я`). While typing, `Ctrl+C` and `Ctrl+\` go to the active
+`C`, `D`, and `Z` also work on the Russian layout using the same physical keys
+(`С`, `В`, and `Я`). While typing, `Ctrl+C` and `Ctrl+\` go to the active
 session. Full-screen programs such as `htop` use a separate screen buffer so
 the shell output and cursor reappear when the program exits.
 

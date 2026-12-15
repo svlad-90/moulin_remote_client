@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import curses
 import unittest
+from types import SimpleNamespace
 from typing import Any
 
 from components.jobs.api import jobs
@@ -51,6 +52,7 @@ class FakePort:
         self.flush_calls = 0
         self.close_event_channel_calls = 0
         self.wait_timeouts: list[float | None] = []
+        self.terminals = SimpleNamespace(expanded=False)
 
     def configure_escape_delay(self) -> None:
         self.configure_calls += 1
@@ -168,6 +170,21 @@ class MainRunLoopControllerTests(unittest.TestCase):
         self.assertEqual(port.poll_calls, 2)
         self.assertEqual(port.wait_timeouts, [0.25, 0.25])
         self.assertIn("draw-idle-slow", port.profile_events)
+
+    def test_terminal_updates_without_the_menu_idle_pause(self) -> None:
+        sleeps: list[float] = []
+        port = FakePort([-1, ord("q")])
+        port.terminals.expanded = True
+        controller = main_run_loop.main_run_loop_controller(
+            auto_connect_enabled=False,
+            sleep=sleeps.append,
+            monotonic=lambda: 1.0,
+        )
+
+        controller.run(port)
+
+        self.assertEqual(port.draw_calls, 3)
+        self.assertEqual(sleeps, [])
 
     def test_active_job_uses_short_input_timeout(self) -> None:
         port = FakePort([ord("q")])

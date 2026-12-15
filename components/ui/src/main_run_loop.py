@@ -57,7 +57,8 @@ class MainRunLoopController:
                     started = self.monotonic()
                     port.draw()
                     port.ui_profile_slow("draw-idle-slow", started)
-                    self.sleep(0.05)
+                    if not getattr(getattr(port, "terminals", None), "expanded", False):
+                        self.sleep(0.05)
                     continue
                 self._handle_input(port, ch)
                 if auto_connect_pending and not port.done:

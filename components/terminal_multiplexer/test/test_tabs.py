@@ -48,8 +48,8 @@ class TerminalTabsTest(unittest.TestCase):
         self.assertTrue(self.mux.command_pending)
         self.assertTrue(self.mux.handle_key(self.port, 27))
         self.assertTrue(self.mux.expanded)
-        self.assertTrue(self.mux.command_pending)
-        self.toggle_controls()
+        self.assertFalse(self.mux.command_pending)
+        self.terminal_command(0x1A)
 
         self.assertEqual(self.port.active_menu_tab, "build")
         self.assertEqual(self.port.menu_scroll, 2)
@@ -75,10 +75,72 @@ class TerminalTabsTest(unittest.TestCase):
 
         self.port.add.assert_any_call(38, 0, "X", 0)
         self.port.add.assert_any_call(
-            39, 0, "Ctrl+Z Back  |  ←/→ Switch  |  Enter Select  |  D Close  |  Z → Ctrl+Z", curses.A_DIM,
+            39, 0, "Ctrl+Z Back | ←/→ Tabs | ↑/↓ PgUp/PgDn | Shift+↑/↓ Select | C Copy | End Live | Enter/Esc | D Close",
+            curses.A_DIM,
         )
         session.assert_called_once_with(["ssh", "host"], 99, 37)
         self.assertEqual([call.args for call in terminal.resize.call_args_list], [(99, 37), (99, 37)])
+
+    @patch("components.terminal_multiplexer.src.controller.TerminalSession")
+    def test_idle_frames_skip_refresh_and_updates_draw_only_changed_rows(self, session: Mock) -> None:
+        self.port.add = Mock()
+        terminal = session.return_value
+        terminal.exit_code = None
+        terminal.styled_snapshot.return_value = ([[Char("X")], [Char("Y"), Char("Z")]], None)
+        self.mux.open(self.port, "Host · SSH", ["ssh", "host"])
+
+        with patch.object(self.mux._colors, "attr", return_value=0):
+            self.mux.draw_full(self.port)
+            self.port.screen.reset_mock()
+            self.port.add.reset_mock()
+            self.mux.draw_full(self.port)
+            self.port.screen.refresh.assert_not_called()
+            self.port.add.assert_not_called()
+
+            terminal.styled_snapshot.return_value = ([[Char("X")], [Char("Y")]], None)
+            self.mux.draw_full(self.port)
+
+        self.port.screen.erase.assert_not_called()
+        self.port.screen.move.assert_called_once_with(3, 0)
+        self.port.screen.clrtoeol.assert_called_once_with()
+        self.port.add.assert_called_once_with(3, 0, "Y", 0)
+        self.port.screen.refresh.assert_called_once_with()
+
+    @patch("components.terminal_multiplexer.src.controller.TerminalSession")
+    def test_history_navigation_keeps_controls_and_typing_separate(self, session: Mock) -> None:
+        terminal = session.return_value
+        terminal.exit_code = None
+        self.mux.open(self.port, "Host · SSH", ["ssh", "host"])
+        self.terminal_command(curses.KEY_UP)
+        self.terminal_command(curses.KEY_PPAGE)
+        self.terminal_command(curses.KEY_END)
+        self.assertTrue(self.mux.command_pending)
+        terminal.send_key.assert_not_called()
+        terminal.select_output.assert_any_call(-1)
+        terminal.select_output.assert_any_call(-1, page=True)
+        terminal.scroll.assert_called_with(None)
+        self.terminal_command(10)
+        self.mux.handle_key(self.port, curses.KEY_PPAGE)
+        terminal.send_key.assert_called_once_with(curses.KEY_PPAGE)
+
+    @patch("components.terminal_multiplexer.src.controller.TerminalSession")
+    def test_select_and_copy_with_russian_layout(self, session: Mock) -> None:
+        terminal = session.return_value
+        terminal.exit_code = None
+        terminal.selection_text.return_value = "first\nsecond"
+        self.port.copy_to_clipboard = Mock(return_value=True)
+        self.mux.open(self.port, "Host · SSH", ["ssh", "host"])
+        self.terminal_command(curses.KEY_SR)
+        self.terminal_command(encode_text_key("с"))
+        terminal.select_output.assert_called_once_with(-1, extend=True)
+        self.port.copy_to_clipboard.assert_called_once_with("first\nsecond")
+        terminal.clear_selection.assert_called_once_with()
+        terminal.send_key.assert_not_called()
+        self.assertTrue(self.mux.command_pending)
+        self.terminal_command(27)
+        self.assertFalse(self.mux.command_pending)
+        terminal.scroll.assert_called_once_with(None)
+        terminal.send_key.assert_not_called()
 
     @patch("components.terminal_multiplexer.src.controller.TerminalSession")
     def test_tab_switch_and_full_screen_keep_sessions(self, session: Mock) -> None:

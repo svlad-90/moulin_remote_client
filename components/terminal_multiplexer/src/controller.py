@@ -69,6 +69,7 @@ class TerminalMultiplexer:
         self._menu_mouse_mask: int | None = None
         self.command_pending = False
         self._colors = TerminalColors()
+        self._clipboard_notice = ""
 
     @property
     def active(self) -> TerminalTab | None:
@@ -159,6 +160,7 @@ class TerminalMultiplexer:
             tab.session.close()
 
     def handle_key(self, port: Any, key: int) -> bool:
+        self._clipboard_notice = ""
         active = self.active
         if not self.expanded:
             if key != CONTROLS_KEY:
@@ -172,9 +174,25 @@ class TerminalMultiplexer:
             return True
         enter_keys = (curses.KEY_ENTER, 10, 13)
         if self.command_pending:
-            self.command_pending = key not in (*enter_keys, CONTROLS_KEY)
+            typing_keys = (*enter_keys, 27)
+            self.command_pending = key not in (*typing_keys, CONTROLS_KEY)
             if key in (curses.KEY_LEFT, curses.KEY_RIGHT) and self.tabs:
                 self.selected = (self.selected + (-1 if key == curses.KEY_LEFT else 1)) % len(self.tabs)
+            elif active is not None and key in (curses.KEY_UP, curses.KEY_DOWN):
+                active.session.select_output(-1 if key == curses.KEY_UP else 1)
+            elif active is not None and key in (curses.KEY_SR, curses.KEY_SF):
+                active.session.select_output(-1 if key == curses.KEY_SR else 1, extend=True)
+            elif active is not None and key in (curses.KEY_PPAGE, curses.KEY_NPAGE):
+                active.session.select_output(-1 if key == curses.KEY_PPAGE else 1, page=True)
+            elif active is not None and key_code_matches(key, "c"):
+                selected_text = active.session.selection_text()
+                if port.copy_to_clipboard(selected_text):
+                    active.session.clear_selection()
+                    self._clipboard_notice = "Copied to clipboard"
+                else:
+                    self._clipboard_notice = "Could not copy terminal output" if selected_text else "No text to copy"
+            elif active is not None and key in (*typing_keys, curses.KEY_END):
+                active.session.scroll(None)
             elif self._fullscreen_origin is not None and key == CONTROLS_KEY:
                 port.set_cursor(False)
                 self._fullscreen_origin.restore(port)
@@ -199,35 +217,63 @@ class TerminalMultiplexer:
 
     def draw_full(self, port: Any) -> None:
         height, width = port.screen.getmaxyx()
-        port.screen.erase()
+        active = self.active
+        layout = (height, width, id(active))
+        cache = port.render_cache
+        full_redraw = cache.get("terminal_layout") != layout
+        if full_redraw:
+            port.screen.erase()
+            cache["terminal_layout"] = layout
+        changed = full_redraw
         if height >= 3:
             height -= 1
-            active = self.active
             code = active.session.exit_code if active is not None else None
             if self.command_pending:
-                hint = "Ctrl+Z Back  |  ←/→ Switch  |  Enter Select  |  D Close  |  Z → Ctrl+Z"
+                hint = "Ctrl+Z Back | ←/→ Tabs | ↑/↓ PgUp/PgDn | Shift+↑/↓ Select | C Copy | End Live | Enter/Esc | D Close"
+                if self._clipboard_notice:
+                    hint = f"Ctrl+Z Back | {self._clipboard_notice}"
             elif code is not None:
                 hint = f"Exited ({code}) · Enter closes tab"
             else:
                 hint = "Ctrl+Z controls"
-            port.add(height, 0, hint[:max(0, width - 1)], curses.A_DIM)
-        self._draw_terminal(port, height, width)
-        port.screen.refresh()
+            if full_redraw or cache.get("terminal_hint") != hint:
+                hint_width = max(0, width - 1)
+                if not full_redraw:
+                    port.screen.move(height, 0)
+                    port.screen.clrtoeol()
+                port.add(height, 0, hint[:hint_width], curses.A_DIM)
+                cache["terminal_hint"] = hint
+                changed = True
+        if self._draw_terminal(port, height, width, full_redraw=full_redraw, changed=changed):
+            port.screen.refresh()
 
-    def _draw_terminal(self, port: Any, height: int, width: int) -> None:
+    def _draw_terminal(self, port: Any, height: int, width: int, *, full_redraw: bool, changed: bool) -> bool:
         if height < 2 or width < 4:
-            return
-        self._draw_tabs(port, 0, 0, width)
+            return changed
+        if full_redraw:
+            self._draw_tabs(port, 0, 0, width)
         active = self.active
         if active is None:
-            return
+            return changed
         first_row = 2 if height > 2 else 1
-        if first_row == 2:
+        if full_redraw and first_row == 2:
             port.add(1, 0, "-" * width, curses.A_DIM)
         rows = height - first_row
-        active.session.resize(width - 1, rows)
+        if full_redraw:
+            active.session.resize(width - 1, rows)
         lines, cursor = active.session.styled_snapshot()
-        for row, line in enumerate(lines[:rows]):
+        cache = port.render_cache
+        previous_lines = [] if full_redraw else cache.get("terminal_lines", [])
+        for row in range(rows):
+            line = lines[row] if row < len(lines) else []
+            previous_line = previous_lines[row] if row < len(previous_lines) else []
+            if previous_line == line:
+                continue
+            changed = True
+            target_row = first_row + row
+            if not full_redraw:
+                port.screen.move(target_row, 0)
+                port.screen.clrtoeol()
             limit = width - 1
             if limit < len(line) and line[limit].data == "":
                 # Avoid drawing half of a wide character at the panel edge.
@@ -237,12 +283,18 @@ class TerminalMultiplexer:
                 column, style = cells[0]
                 text = "".join(cell.data for _, cell in cells)
                 if text:
-                    port.add(first_row + row, column, text, self._colors.attr(style))
-        cursor_visible = cursor is not None and active.session.exit_code is None and not self.command_pending
-        port.set_cursor(cursor_visible)
-        if cursor_visible:
+                    port.add(target_row, column, text, self._colors.attr(style))
+        cache["terminal_lines"] = lines[:rows]
+        if active.session.exit_code is not None or self.command_pending:
+            cursor = None
+        if full_redraw or cache.get("terminal_cursor") != cursor:
+            port.set_cursor(cursor is not None)
+            cache["terminal_cursor"] = cursor
+            changed = True
+        if changed and cursor is not None:
             row, column = cursor
             port.screen.move(first_row + min(row, rows - 1), min(column, width - 2))
+        return changed
 
     def _draw_tabs(self, port: Any, row: int, left: int, width: int) -> None:
         if not self.tabs:
