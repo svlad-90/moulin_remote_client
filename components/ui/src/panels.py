@@ -551,9 +551,9 @@ class MainPanelsController:
         port.screen.erase()
         self.draw_logs_panel(port, 0, 0, max(3, height - 2), width, item)
         if getattr(port, "log_selection_anchor", None) is not None:
-            footer = "Logs range | Shift+Up/Down extend | c copy and clear | Esc clear"
+            footer = "Logs range | Shift+Up/Down/PgUp/PgDn extend | c copy | Esc clear"
         else:
-            footer = "Logs full | Up/Down cursor | Shift+Up/Down select | c copy | f/Esc shrink"
+            footer = "Logs full | Shift+Up/Down/PgUp/PgDn select | c copy | f/Esc shrink"
         port.add(height - 2, 0, footer[:width].ljust(width), port.accent_attr())
         port.add(height - 1, 0, port.status[:width].ljust(width), curses.A_REVERSE)
 

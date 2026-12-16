@@ -345,6 +345,17 @@ class MainKeyControllerTests(unittest.TestCase):
         self.assertLessEqual(port.log_scroll, 10)
         self.assertGreater(port.log_scroll + 2, 10)
 
+        controller.handle_key(port, curses.KEY_SPREVIOUS)
+        self.assertEqual(port.log_selection_anchor, 10)
+        self.assertEqual(port.log_selection_cursor, 0)
+        self.assertFalse(port.log_follow)
+
+        controller.handle_key(port, curses.KEY_SNEXT)
+        controller.handle_key(port, curses.KEY_SNEXT)
+        self.assertEqual(port.log_selection_anchor, 10)
+        self.assertEqual(port.log_selection_cursor, 19)
+        self.assertFalse(port.log_follow)
+
     def test_settings_hotkey_runs_project_configuration_screen(self) -> None:
         port = FakePort()
 

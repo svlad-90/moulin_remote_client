@@ -184,6 +184,10 @@ class TerminalMultiplexer:
                 active.session.select_output(-1 if key == curses.KEY_SR else 1, extend=True)
             elif active is not None and key in (curses.KEY_PPAGE, curses.KEY_NPAGE):
                 active.session.select_output(-1 if key == curses.KEY_PPAGE else 1, page=True)
+            elif active is not None and key in (curses.KEY_SPREVIOUS, curses.KEY_SNEXT):
+                active.session.select_output(
+                    -1 if key == curses.KEY_SPREVIOUS else 1, extend=True, page=True
+                )
             elif active is not None and key_code_matches(key, "c"):
                 selected_text = active.session.selection_text()
                 if port.copy_to_clipboard(selected_text):
@@ -229,7 +233,7 @@ class TerminalMultiplexer:
             height -= 1
             code = active.session.exit_code if active is not None else None
             if self.command_pending:
-                hint = "Ctrl+Z Back | ←/→ Tabs | ↑/↓ PgUp/PgDn | Shift+↑/↓ Select | C Copy | End Live | Enter/Esc | D Close"
+                hint = "Ctrl+Z Back | ←/→ Tabs | Shift+↑/↓/PgUp/PgDn Select | C Copy | End Live | Enter/Esc | D Close"
                 if self._clipboard_notice:
                     hint = f"Ctrl+Z Back | {self._clipboard_notice}"
             elif code is not None:
