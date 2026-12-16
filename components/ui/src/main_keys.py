@@ -98,16 +98,16 @@ class MainKeyController:
             self._move_log_cursor(port, -1, extend=True)
         elif ch == getattr(curses, "KEY_SF", -1):
             self._move_log_cursor(port, 1, extend=True)
-        elif ch in (curses.KEY_PPAGE,):
-            self._move_log_cursor(port, -10, extend=False)
-        elif ch in (curses.KEY_NPAGE,):
-            self._move_log_cursor(port, 10, extend=False)
+        elif ch in (curses.KEY_PPAGE, curses.KEY_SPREVIOUS):
+            self._move_log_cursor(port, -10, extend=ch == curses.KEY_SPREVIOUS)
+        elif ch in (curses.KEY_NPAGE, curses.KEY_SNEXT):
+            self._move_log_cursor(port, 10, extend=ch == curses.KEY_SNEXT)
         elif ui_input_api.key_code_matches(ch, "c"):
             self._copy_logs(port)
         elif ch == curses.KEY_MOUSE:
             self._handle_mouse(port)
         else:
-            port.status = "Use arrows to move, Shift+Up/Down to select, c to copy"
+            port.status = "Use Shift+Up/Down/PgUp/PgDn to select, c to copy"
 
     @staticmethod
     def _range_selected(port: Any) -> bool:

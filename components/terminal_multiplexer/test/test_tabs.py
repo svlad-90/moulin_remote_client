@@ -75,7 +75,7 @@ class TerminalTabsTest(unittest.TestCase):
 
         self.port.add.assert_any_call(38, 0, "X", 0)
         self.port.add.assert_any_call(
-            39, 0, "Ctrl+Z Back | ←/→ Tabs | ↑/↓ PgUp/PgDn | Shift+↑/↓ Select | C Copy | End Live | Enter/Esc | D Close",
+            39, 0, "Ctrl+Z Back | ←/→ Tabs | Shift+↑/↓/PgUp/PgDn Select | C Copy | End Live | Enter/Esc | D Close",
             curses.A_DIM,
         )
         session.assert_called_once_with(["ssh", "host"], 99, 37)
@@ -113,11 +113,15 @@ class TerminalTabsTest(unittest.TestCase):
         self.mux.open(self.port, "Host · SSH", ["ssh", "host"])
         self.terminal_command(curses.KEY_UP)
         self.terminal_command(curses.KEY_PPAGE)
+        self.terminal_command(curses.KEY_SPREVIOUS)
+        self.terminal_command(curses.KEY_SNEXT)
         self.terminal_command(curses.KEY_END)
         self.assertTrue(self.mux.command_pending)
         terminal.send_key.assert_not_called()
         terminal.select_output.assert_any_call(-1)
         terminal.select_output.assert_any_call(-1, page=True)
+        terminal.select_output.assert_any_call(-1, extend=True, page=True)
+        terminal.select_output.assert_any_call(1, extend=True, page=True)
         terminal.scroll.assert_called_with(None)
         self.terminal_command(10)
         self.mux.handle_key(self.port, curses.KEY_PPAGE)
