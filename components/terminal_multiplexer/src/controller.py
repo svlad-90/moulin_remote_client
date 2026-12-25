@@ -15,6 +15,9 @@ from components.ui.api.input import decode_text_key, key_code_matches
 from components.ui.api.menu import item_tab
 
 CONTROLS_KEY = 0x1A  # Ctrl+Z
+_WHEEL_LINES = 3
+_WHEEL_UP = getattr(curses, "BUTTON4_PRESSED", 0)
+_WHEEL_DOWN = getattr(curses, "BUTTON5_PRESSED", 0)
 
 
 @dataclass(frozen=True)
@@ -86,15 +89,25 @@ class TerminalMultiplexer:
             return active.session
         return None
 
+    def _set_controls(self, enabled: bool) -> None:
+        if self.expanded and self.command_pending != enabled:
+            with suppress(curses.error):
+                curses.mousemask((_WHEEL_UP | _WHEEL_DOWN) if enabled else 0)
+        self.command_pending = enabled
+
     def _set_fullscreen(self, origin: MenuOrigin | None) -> None:
         self._fullscreen_origin = origin
         with suppress(curses.error):
             if origin is not None and self._menu_mouse_mask is None:
-                # Let the outer terminal handle text selection in the console.
                 _, self._menu_mouse_mask = curses.mousemask(0)
+                # ncurses click aggregation can discard intervening wheel
+                # events when the user releases the button after scrolling.
+                curses.mouseinterval(0)
             elif origin is None and self._menu_mouse_mask is not None:
                 curses.mousemask(self._menu_mouse_mask)
                 self._menu_mouse_mask = None
+                # Python exposes no getter for the previous ncurses interval.
+                curses.mouseinterval(166)  # ncurses default, in milliseconds
 
     def open(
         self, port: Any, title: str, argv: Sequence[str], *,
@@ -159,6 +172,13 @@ class TerminalMultiplexer:
         for tab in self.tabs:
             tab.session.close()
 
+    def mouse_selection(self, port: Any, session: TerminalSession, x: int, y: int, *, begin: bool, released: bool) -> None:
+        """Translate terminal coordinates past the tab bar and separator."""
+        top = port.render_cache.get("terminal_top", 2)
+        if begin and not top <= y < top + len(port.render_cache.get("terminal_lines", [])):
+            return
+        session.mouse_select(y - top, x, begin=begin, released=released)
+
     def handle_key(self, port: Any, key: int) -> bool:
         self._clipboard_notice = ""
         active = self.active
@@ -167,15 +187,25 @@ class TerminalMultiplexer:
                 return False
             if active is not None:
                 self._set_fullscreen(MenuOrigin.capture(port))
-                self.command_pending = True
+                self._set_controls(True)
             else:
                 port.status = "No open terminals"
             self._redraw(port)
             return True
+        if key == curses.KEY_MOUSE:
+            with suppress(curses.error):
+                _, x, y, _, buttons = curses.getmouse()
+                selection = curses.BUTTON1_PRESSED | curses.BUTTON1_RELEASED | curses.REPORT_MOUSE_POSITION
+                if active is not None and buttons & selection and not buttons & (_WHEEL_UP | _WHEEL_DOWN):
+                    self.mouse_selection(port, active.session, x, y, begin=bool(buttons & curses.BUTTON1_PRESSED),
+                                         released=bool(buttons & curses.BUTTON1_RELEASED))
+                if active is not None and buttons & (_WHEEL_UP | _WHEEL_DOWN):
+                    active.session.scroll(-_WHEEL_LINES if buttons & _WHEEL_UP else _WHEEL_LINES)
+            return True
         enter_keys = (curses.KEY_ENTER, 10, 13)
         if self.command_pending:
             typing_keys = (*enter_keys, 27)
-            self.command_pending = key not in (*typing_keys, CONTROLS_KEY)
+            self._set_controls(key not in (*typing_keys, CONTROLS_KEY))
             if key in (curses.KEY_LEFT, curses.KEY_RIGHT) and self.tabs:
                 self.selected = (self.selected + (-1 if key == curses.KEY_LEFT else 1)) % len(self.tabs)
             elif active is not None and key in (curses.KEY_UP, curses.KEY_DOWN):
@@ -206,7 +236,7 @@ class TerminalMultiplexer:
             self._redraw(port)
             return True
         if key == CONTROLS_KEY:
-            self.command_pending = True
+            self._set_controls(True)
             self._redraw(port)
             return True
         if key in enter_keys and active is not None and active.session.exit_code is not None:
@@ -267,6 +297,7 @@ class TerminalMultiplexer:
             active.session.resize(width - 1, rows)
         lines, cursor = active.session.styled_snapshot()
         cache = port.render_cache
+        cache["terminal_top"] = first_row
         previous_lines = [] if full_redraw else cache.get("terminal_lines", [])
         for row in range(rows):
             line = lines[row] if row < len(lines) else []

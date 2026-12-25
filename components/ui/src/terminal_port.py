@@ -5,11 +5,16 @@ from __future__ import annotations
 import base64
 import curses
 import os
+import re
 import select
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import termios
+import time
+from contextlib import suppress
 from typing import Any
 
 from components.jobs.api import jobs as job_api
@@ -34,6 +39,11 @@ class TerminalPortController:
         self._saved_input_termios: list[Any] | None = None
         self._menu_input_termios: list[Any] | None = None
         self._console_modes: tuple[frozenset[int], bool] | None = None
+        self._mouse_mode = ""
+        self._input_prefix = bytearray()
+        self._prefix_deadline = 0.0
+        self._copy_socket: socket.socket | None = None
+        self._workspace_pid = 0
         self._paste_tail = bytearray()
         self._in_paste = False
 
@@ -58,6 +68,7 @@ class TerminalPortController:
     def restore_input_keys(self) -> None:
         """Restore terminal input settings after the curses session."""
         self._restore_menu_input()
+        self._set_mouse_mode("")
         if self._input_fd is None or self._saved_input_termios is None:
             return
         saved = self._saved_input_termios
@@ -143,14 +154,19 @@ class TerminalPortController:
         if session is not None and self._input_fd is not None and self._enable_console_input(self._input_fd):
             return self._wait_for_console_input(port, self._input_fd, session, timeout)
         self._restore_menu_input()
+        self._set_mouse_mode("controls" if terminals is not None and terminals.expanded else "")
         port.screen.timeout(0)
         ch = self.read_key(port)
         if ch != -1:
+            if ch != curses.KEY_MOUSE and self._copy_socket is not None:
+                self._copy_request(port)
             return ch
 
         readers = [self._event_read_fd]
         if self._input_fd is not None:
             readers.append(self._input_fd)
+        if self._copy_socket is not None:
+            readers.append(self._copy_socket.fileno())
         try:
             ready, _, _ = select.select(readers, [], [], timeout)
         except InterruptedError:
@@ -159,9 +175,17 @@ class TerminalPortController:
         if self._event_read_fd in ready:
             self._drain_job_events()
             return job_api.JOB_STATE_WAKE_KEY
+        # curses queues mouse input until the caller handles KEY_MOUSE.
+        # Let the release update the selection before consuming Copy.
         if self._input_fd is not None and self._input_fd in ready:
             port.screen.timeout(-1)
-            return self.read_key(port)
+            ch = self.read_key(port)
+            if ch != -1 and ch == curses.KEY_MOUSE:
+                return ch
+        if self._copy_socket is not None and self._copy_socket.fileno() in ready:
+            self._copy_request(port)
+        if ch != -1:
+            return ch
         return -1
 
     def _enable_console_input(self, fd: int) -> bool:
@@ -189,6 +213,7 @@ class TerminalPortController:
             return
         saved = self._menu_input_termios
         self._menu_input_termios = None
+        self._input_prefix.clear()
         self._paste_tail.clear()
         self._in_paste = False
         try:
@@ -202,6 +227,74 @@ class TerminalPortController:
             pass
         self._console_modes = None
 
+    def _set_mouse_mode(self, mode: str) -> None:
+        """Receive standard SGR button and wheel reports only in console tabs."""
+        if self._mouse_mode == mode:
+            return
+        if not mode and self._copy_socket is not None:
+            self._copy_socket.close()
+            self._copy_socket = None
+        if mode and not self._mouse_mode:
+            # Older Workspace shells only advertise wheel support. VTE can
+            # deliver SGR reports even when the Copy endpoint is unavailable.
+            workspace = os.environ.get("AGENT_WORKSPACE_COPY") or os.environ.get("AGENT_WORKSPACE_MOULIN_WHEEL")
+            if os.environ.get("MOULIN_CONSOLE_MOUSE", "1" if workspace else "0") != "1":
+                return
+            self._open_copy_channel()
+        if mode == "controls":
+            with suppress(curses.error):
+                curses.mousemask(curses.BUTTON1_PRESSED | curses.BUTTON1_RELEASED | curses.REPORT_MOUSE_POSITION
+                                 | getattr(curses, "BUTTON4_PRESSED", 0) | getattr(curses, "BUTTON5_PRESSED", 0))
+        sys.stdout.write("\x1b[?1006;1002h" if mode else "\x1b[?1002;1006l")
+        sys.stdout.flush()
+        self._mouse_mode = mode
+
+    def _open_copy_channel(self) -> None:
+        # Bind only for the lifetime of the expanded console. script(1) may
+        # place us on a different PTY from the shell which launched us.
+        address = os.environ.get("AGENT_WORKSPACE_COPY", "")
+        match = re.fullmatch(r"([1-9][0-9]{0,9}):([0-9a-f]{32})", address)
+        if not match or not hasattr(socket, "SO_PASSCRED"):
+            return
+        try:
+            channel = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        except OSError:
+            return
+        try:
+            channel.setblocking(False)
+            channel.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+            channel.bind("\0workspace-copy-" + match[2])
+        except OSError:
+            channel.close()
+            return
+        self._workspace_pid = int(match[1])
+        self._copy_socket = channel
+
+    def _copy_request(self, port: Any) -> None:
+        channel = self._copy_socket
+        if channel is None:
+            return
+        try:
+            size = struct.calcsize("3i")
+            data, ancillary, flags, _ = channel.recvmsg(5, socket.CMSG_SPACE(size))
+            if data != b"copy" or flags or self._input_fd is None:
+                return
+            if os.tcgetpgrp(self._input_fd) != os.getpgrp():
+                return
+            for level, kind, value in ancillary:
+                if level == socket.SOL_SOCKET and kind == socket.SCM_CREDENTIALS:
+                    pid, uid, _ = struct.unpack("3i", value)
+                    if pid != self._workspace_pid or uid != os.getuid():
+                        return
+                    active = port.terminals.active
+                    if active is not None:
+                        text = active.session.selection_text(explicit_only=True)
+                        if text:
+                            port.copy_to_clipboard(text)
+                    return
+        except (OSError, ValueError):
+            return
+
     def _sync_console_modes(self, session: TerminalSession) -> None:
         modes, application_keypad = session.keyboard_modes()
         if (modes, application_keypad) == self._console_modes:
@@ -213,23 +306,42 @@ class TerminalPortController:
         self._console_modes = modes, application_keypad
 
     def _wait_for_console_input(self, port: Any, fd: int, session: TerminalSession, timeout: float | None) -> int:
+        self._set_mouse_mode("console")
         self._sync_console_modes(session)
         # curses normally checks for resize while reading a key.
         with_size = os.get_terminal_size(fd)
         if with_size.lines and with_size.columns and port.screen.getmaxyx() != (with_size.lines, with_size.columns):
             curses.resizeterm(with_size.lines, with_size.columns)
         try:
-            ready, _, _ = select.select([self._event_read_fd, fd], [], [], timeout)
+            readers = [self._event_read_fd, fd]
+            # A datagram stays queued until the release report is complete.
+            # Polling the socket during a split report would wake us in a loop.
+            if self._copy_socket is not None and not self._input_prefix:
+                readers.append(self._copy_socket.fileno())
+            if self._input_prefix:
+                remaining = max(0.0, self._prefix_deadline - time.monotonic())
+                timeout = remaining if timeout is None else min(remaining, timeout)
+            ready, _, _ = select.select(readers, [], [], timeout)
+            if fd not in ready and self._input_prefix and time.monotonic() >= self._prefix_deadline:
+                # Escape and Alt+[ are valid keys. A truncated SGR report
+                # belongs to the outer terminal and must not reach the guest.
+                if not self._input_prefix.startswith(b"\x1b[<"):
+                    session.scroll(None)
+                    session.send(bytes(self._input_prefix))
+                self._input_prefix.clear()
+            # Drain the terminal before Copy, including back-to-back reads.
+            if fd in ready:
+                return self._forward_console_input(fd, session, port)
+            if self._copy_socket is not None and self._copy_socket.fileno() in ready:
+                self._copy_request(port)
             if self._event_read_fd in ready:
                 self._drain_job_events()
                 return job_api.JOB_STATE_WAKE_KEY
-            if fd in ready:
-                return self._forward_console_input(fd, session)
         except InterruptedError:
             pass
         return -1
 
-    def _forward_console_input(self, fd: int, session: TerminalSession) -> int:
+    def _forward_console_input(self, fd: int, session: TerminalSession, port: Any = None) -> int:
         data = bytearray()
         control = -1
         bracketed_paste = self._console_modes is not None and 2004 in self._console_modes[0]
@@ -237,10 +349,50 @@ class TerminalPortController:
         for _ in range(4096):
             byte = os.read(fd, 1)
             if not byte:
+                # Keep partial reports across reads. The poller bounds
+                # the wait so truncated reports cannot block Copy.
+                if self._mouse_mode == "console" and self._input_prefix:
+                    break
+                data.extend(self._input_prefix)
+                self._input_prefix.clear()
                 break
             if byte[0] == CONTROLS_KEY and not self._in_paste:
+                data.extend(self._input_prefix)
+                self._input_prefix.clear()
                 control = CONTROLS_KEY
                 break
+            if byte == b"\x1b" and self._input_prefix:
+                data.extend(self._input_prefix)
+                self._input_prefix.clear()
+            if not self._in_paste and (self._input_prefix or byte == b"\x1b"):
+                self._input_prefix.extend(byte)
+                pending = bytes(self._input_prefix)
+                mouse = self._mouse_mode == "console" and pending.startswith(b"\x1b[<")
+                if mouse and len(pending) <= 30 and byte in b"<0123456789;":
+                    continue
+                report = re.fullmatch(rb"\x1b\[<(\d+);(\d+);(\d+)([Mm])", pending) if mouse else None
+                if report or pending in (b"\x1b[I", b"\x1b[O"):
+                    if data:
+                        session.scroll(None)
+                        session.send(bytes(data))
+                        data.clear()
+                    if report:
+                        button, x, y = map(int, report.groups()[:3])
+                        if button in (64, 65) and report[4] == b"M":
+                            session.scroll(-3 if button == 64 else 3)
+                        elif port is not None and button in (0, 32):
+                            port.terminals.mouse_selection(port, session, x - 1, y - 1,
+                                                           begin=button == 0 and report[4] == b"M",
+                                                           released=report[4] == b"m")
+                    else:
+                        # Focus reports are not keystrokes: keep selection and scrollback.
+                        session.send(pending)
+                    self._input_prefix.clear()
+                    continue
+                if pending in (b"\x1b", b"\x1b["):
+                    continue
+                self._input_prefix.clear()
+                byte = pending
             if bracketed_paste:
                 self._paste_tail.extend(byte)
                 del self._paste_tail[:-6]
@@ -249,7 +401,10 @@ class TerminalPortController:
                 elif self._paste_tail == b"\x1b[201~":
                     self._in_paste = False
             data.extend(byte)
+        if self._input_prefix:
+            self._prefix_deadline = time.monotonic() + 0.15
         if data:
+            session.scroll(None)
             session.send(bytes(data))
         if control != -1:
             self._restore_menu_input()
@@ -257,6 +412,7 @@ class TerminalPortController:
 
     def close_job_event_channel(self) -> None:
         """Close the wakeup pipe owned by this terminal controller."""
+        self._set_mouse_mode("")
         for name in ("_event_read_fd", "_event_write_fd"):
             fd = getattr(self, name, -1)
             if fd < 0:
