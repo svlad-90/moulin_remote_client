@@ -979,7 +979,7 @@ class MainMenuBuilderTests(unittest.TestCase):
             self.assertEqual(app.reload_config_calls, 1)
             title, commands = app.workflow.command_calls[0]
             self.assertEqual(title, "Clean incremental build")
-            self.assertEqual(len(commands), 5)
+            self.assertEqual(len(commands), 4)
             self.assertIn('ACTION = "clean"', commands[0][-1])
             self.assertIn('TARGETS = "rcar-image-adas".strip()', commands[0][-1])
             self.assertNotIn('TARGETS = "full_ufs.img.gz"', commands[0][-1])
@@ -987,18 +987,15 @@ class MainMenuBuilderTests(unittest.TestCase):
             self.assertIn('BUILD_DIRS = "yocto/build-domd"', commands[0][-1])
             self.assertIn('ALLOW_EMPTY = "1" == "1"', commands[0][-1])
             self.assertIn("moulin product.yaml", commands[1][-1])
-            self.assertIn(
-                "tools/bazel --max_idle_secs=1 build //common-modules/xen-virtual-device:xen_virtual_device_aarch64/.config",
-                commands[2][-1],
-            )
-            self.assertIn("TARGETS = [", commands[3][-1])
-            self.assertIn("doma_kernel", commands[3][-1])
-            self.assertIn("bazel_build", commands[3][-1])
-            self.assertIn("doma", commands[3][-1])
-            self.assertIn("android_build", commands[3][-1])
-            self.assertIn("boot_artifacts", commands[3][-1])
-            self.assertIn('subprocess.Popen(["ninja", *TARGETS])', commands[3][-1])
-            self.assertIn("marked mapped-file changes as applied by build", commands[4][-1])
+            self.assertNotIn("/.config", "\n".join(command[-1] for command in commands))
+            self.assertIn("TARGETS = [", commands[2][-1])
+            self.assertIn("doma_kernel", commands[2][-1])
+            self.assertIn("bazel_build", commands[2][-1])
+            self.assertIn("doma", commands[2][-1])
+            self.assertIn("android_build", commands[2][-1])
+            self.assertIn("boot_artifacts", commands[2][-1])
+            self.assertIn('subprocess.Popen(["ninja", *TARGETS])', commands[2][-1])
+            self.assertIn("marked mapped-file changes as applied by build", commands[3][-1])
             settings_path = app_dir / "state" / "build-settings.json"
             self.assertEqual(
                 json.loads(settings_path.read_text(encoding="utf-8"))["incremental_components"],
@@ -1499,7 +1496,7 @@ class MainMenuBuilderTests(unittest.TestCase):
             self.assertNotIn("ninja doma", command_text)
             self.assertNotIn("ninja doma_kernel", command_text)
 
-    def test_incremental_handler_reconfigures_bazel_for_changed_config_mapping(self) -> None:
+    def test_incremental_handler_rebuilds_kernel_for_changed_kconfig_without_config_target(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_dir = Path(tmpdir)
             local_base = app_dir / "overlay"
@@ -1560,20 +1557,17 @@ class MainMenuBuilderTests(unittest.TestCase):
 
             self.assertEqual(app.dialog_workflow.confirm_calls, [])
             _title, commands = app.workflow.command_calls[0]
-            self.assertEqual(len(commands), 4)
+            self.assertEqual(len(commands), 3)
             command_text = "\n".join(command[-1] for command in commands if command)
             self.assertNotIn('ACTION = "clean"', command_text)
             self.assertIn("moulin product.yaml", commands[0][-1])
-            self.assertIn(
-                "tools/bazel --max_idle_secs=1 build //common-modules/xen-virtual-device:xen_virtual_device_aarch64/.config",
-                commands[1][-1],
-            )
-            self.assertIn("TARGETS = [", commands[2][-1])
-            self.assertIn("doma_kernel", commands[2][-1])
-            self.assertIn("bazel_build", commands[2][-1])
-            self.assertIn("doma", commands[2][-1])
-            self.assertIn("android_build", commands[2][-1])
-            self.assertIn("marked mapped-file changes as applied by build", commands[3][-1])
+            self.assertNotIn("/.config", command_text)
+            self.assertIn("TARGETS = [", commands[1][-1])
+            self.assertIn("doma_kernel", commands[1][-1])
+            self.assertIn("bazel_build", commands[1][-1])
+            self.assertIn("doma", commands[1][-1])
+            self.assertIn("android_build", commands[1][-1])
+            self.assertIn("marked mapped-file changes as applied by build", commands[2][-1])
 
     def test_incremental_handler_skips_yocto_impact_without_selected_yocto_component(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
