@@ -882,6 +882,15 @@ def erase_rewound_display_tail_locked(
     cursor_up = max(1, int(job.pop("terminal_cursor_up")))
     current_index = len(output) - 1 if live else len(output)
     target_index = current_index - cursor_up
+    # BitBake rewinds by the reserved terminal rows even when its task
+    # summary uses fewer log lines. Stop at the latest summary header.
+    if cursor == 0 and cursor_up > 1:
+        for row in range(len(output) - 1, max(target_index, 0) - 1, -1):
+            if output[row].startswith("Setscene tasks:") or (
+                output[row].startswith("Waiting for ") and "running tasks to finish" in output[row]
+            ):
+                target_index = row
+                break
     if target_index < 0:
         output.clear()
         line = ""
@@ -979,8 +988,12 @@ def append_job_output_stream_locked(job: dict[str, Any], text: str) -> None:
                     line = line[:cursor]
                 render_line()
             elif final == "K":
-                job.pop("terminal_cursor_up", None)
                 mode = csi_mode(params)
+                # Bazel clears the previous frame one row at a time.
+                if job.get("terminal_cursor_up") == 1 and not live and cursor == 0 and mode in (0, 2):
+                    line, live = erase_rewound_display_tail_locked(job, output, line, cursor, live)
+                else:
+                    job.pop("terminal_cursor_up", None)
                 if mode == 1:
                     erased = min(cursor + 1, len(line))
                     line = (" " * erased) + line[erased:]
