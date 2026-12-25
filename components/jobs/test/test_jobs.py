@@ -319,6 +319,29 @@ class JobsBehaviorTests(unittest.TestCase):
         self.assertEqual(job["partial_output"], "x" * 121)
         self.assertTrue(job["partial_live"])
 
+    def test_bitbake_repaint_preserves_build_history(self) -> None:
+        job = jobs.create_command_job(title="Build", item_label="Run product build", slot="build", commands=[])
+        history = [f"step {i}" for i in range(100)]
+        jobs.append_job_output_stream(job, "\r\n".join(history) + "\r\n")
+        header = "Setscene tasks: 5419 of 5419"
+        jobs.append_job_output_stream(job, header + "\r\nNo currently running tasks (0 of 9471)\r\r\n")
+        jobs.append_job_output_stream(job, "running\r\n\x1b[2A\x1b[Jupdated\r\n")
+        self.assertEqual(jobs.job_output_lines(job), [*history, header, "updated"])
+        for task in range(9458, 9462):
+            status = f"Currently  1 running tasks ({task} of 9471)  99% ||"
+            jobs.append_job_output_stream(job, "\x1b[79A")
+            jobs.append_job_output_stream(job, f"\x1b[J{header}\r\n{status}\r\r\n")
+            self.assertEqual(jobs.job_output_lines(job), [*history, header, status])
+        jobs.append_job_output_stream(job, "\x1b[79A\x1b[JNOTE: done\r\n")
+        self.assertEqual(jobs.job_output_lines(job), [*history, "NOTE: done"])
+
+    def test_bazel_replaces_progress_one_row_at_a_time(self) -> None:
+        job = jobs.create_command_job(title="Build", item_label="Run product build", slot="build", commands=[])
+        jobs.append_job_output_stream(job, "keep\r\nloading\r\nanalyzing\r\n")
+        jobs.append_job_output_stream(job, "\r\x1b[1A\x1b[K\r\x1b[1A\x1b[")
+        jobs.append_job_output_stream(job, "K\x1b[32mINFO: \x1b[0mFound 1 target...\r\n")
+        self.assertEqual(jobs.job_output_lines(job), ["keep", "INFO: Found 1 target..."])
+
     def test_append_job_output_stream_replaces_carriage_return_status(self) -> None:
         job = jobs.create_command_job(title="Build", item_label="Run product build", slot="build", commands=[])
 

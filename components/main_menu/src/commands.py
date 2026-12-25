@@ -1009,7 +1009,8 @@ class MainMenuCommandItemsService:
         invalidated_components = [
             component for component in selected if component["builder_type"] in {"bazel", "android"}
         ]
-        bazel_config_targets = self.bazel_config_targets_for_components(selected)
+        # Let the manifest's Bazel target build its prerequisites. GKI builds
+        # can inherit the kernel without exporting a local .config.
         product_targets = list(dict.fromkeys([
             *(str(component["name"]) for component in selected),
             *selected_moulin_targets,
@@ -1062,14 +1063,6 @@ class MainMenuCommandItemsService:
                     app.config,
                     docker_image=app.docker_image,
                     targets=selected_moulin_targets,
-                )
-            )
-        if bazel_config_targets:
-            commands.append(
-                self.remote_command_workflow.bazel_config_command(
-                    app.config,
-                    docker_image=app.docker_image,
-                    targets=" ".join(bazel_config_targets),
                 )
             )
         if invalidated_components:
@@ -1570,25 +1563,6 @@ class MainMenuCommandItemsService:
         current = MainMenuCommandItemsService.clamp_supported_component_index(components, index)
         position = supported.index(current)
         return supported[(position + delta) % len(supported)]
-
-    def bazel_config_targets_for_components(self, selected_components: list[dict[str, Any]]) -> list[str]:
-        bazel_targets = [
-            self.bazel_config_target_for_component(component)
-            for component in selected_components
-            if component["builder_type"] == "bazel"
-        ]
-        return [target for target in bazel_targets if target]
-
-    @staticmethod
-    def bazel_config_target_for_component(component: dict[str, Any]) -> str:
-        target = str(component.get("target", "")).strip()
-        if not target.startswith("//"):
-            return ""
-        if target.endswith("/.config"):
-            return target
-        if target.endswith("_dist"):
-            target = target[: -len("_dist")]
-        return f"{target}/.config"
 
     @classmethod
     def yocto_incremental_build_dir(cls, component: dict[str, Any]) -> str:

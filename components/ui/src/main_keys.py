@@ -115,6 +115,7 @@ class MainKeyController:
 
     @staticmethod
     def _clear_log_selection(port: Any) -> None:
+        port.render_cache.pop("log_dragging", None)
         port.log_selection_anchor = None
         port.main_full_redraw = True
 
@@ -235,18 +236,55 @@ class MainKeyController:
 
     def _handle_mouse(self, port: Any) -> None:
         try:
-            _mouse_id, _x, _y, _z, bstate = curses.getmouse()
+            _mouse_id, _x, y, _z, bstate = curses.getmouse()
         except curses.error:
             return
+        delta = 0
         if bstate & getattr(curses, "BUTTON4_PRESSED", 0):
-            self._move_or_scroll(port, -1)
+            delta = -1
         elif bstate & getattr(curses, "BUTTON5_PRESSED", 0):
-            self._move_or_scroll(port, 1)
-
-    def _move_or_scroll(self, port: Any, delta: int) -> None:
+            delta = 1
         if port.logs_expanded:
-            self._move_log_cursor(port, delta, extend=False)
+            self._log_mouse(port, y, bstate, delta * 3)
+        elif delta:
+            self._move_menu_wheel(port, delta)
+
+    def _log_mouse(self, port: Any, y: int, buttons: int, delta: int) -> None:
+        view = port.render_cache.get("log_view")
+        if not view:
             return
+        top, visible, indices = view
+        dragging = port.render_cache.get("log_dragging", False)
+        released = bool(buttons & curses.BUTTON1_RELEASED)
+        if delta:
+            # Scroll the viewport independently of the selected source lines.
+            maximum = max(0, len(indices) - visible)
+            port.log_scroll = min(maximum, max(0, port.log_scroll + delta))
+            selected = self._range_selected(port)
+            port.log_follow = delta > 0 and port.log_scroll == maximum and not selected and not dragging
+            if not dragging:
+                if not selected and indices:
+                    # Keep the keyboard cursor visible without moving the viewport.
+                    first = indices[port.log_scroll]
+                    last = indices[min(port.log_scroll + visible, len(indices)) - 1]
+                    cursor = port.log_selection_cursor
+                    port.log_selection_cursor = first if cursor is None else min(last, max(first, cursor))
+                return
+        elif buttons & curses.BUTTON1_PRESSED and not dragging:
+            if not 0 <= y - top < min(visible, len(indices) - port.log_scroll):
+                return
+            port.render_cache["log_dragging"] = True
+            port.log_selection_anchor = indices[port.log_scroll + y - top]
+        elif not dragging:
+            return
+        if released:
+            port.render_cache.pop("log_dragging", None)
+        offset = min(max(0, y - top), visible - 1)
+        port.log_selection_cursor = indices[min(port.log_scroll + offset, len(indices) - 1)]
+        port.log_follow = False
+        port.status = "Log lines selected | c copy | Esc clear"
+
+    def _move_menu_wheel(self, port: Any, delta: int) -> None:
         port.focus_panel = "actions"
         if getattr(port, "menu_focus", "items") == "tabs":
             port.menu_focus = "items"

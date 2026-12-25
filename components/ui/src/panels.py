@@ -473,6 +473,8 @@ class MainPanelsController:
         inner = width - 4
         row = top + 2
         job = self._display_job(port, item)
+        if port.logs_expanded:
+            port.render_cache.pop("log_view", None)
         if job is None:
             port.add(row, x, "No command log for this action yet."[:inner], port.disabled_attr())
             return
@@ -510,7 +512,12 @@ class MainPanelsController:
             else:
                 cursor = min(max(0, int(cursor)), latest_source_index)
             port.log_selection_cursor = cursor
-            if not port.log_follow:
+            # A wrapped line may start above the viewport and still be visible.
+            if (
+                not port.log_follow
+                and port.log_selection_anchor is None
+                and cursor not in source_indices[scroll : scroll + visible]
+            ):
                 cursor_row = next(
                     index
                     for index, source_index in enumerate(source_indices)
@@ -521,6 +528,8 @@ class MainPanelsController:
                 elif cursor_row >= scroll + visible:
                     scroll = max(0, cursor_row - visible + 1)
         port.log_scroll = scroll
+        if port.logs_expanded:
+            port.render_cache["log_view"] = (row, visible, source_indices)
         shown = output[scroll : scroll + visible]
         first = min(len(output), scroll + 1)
         last = min(len(output), scroll + len(shown))

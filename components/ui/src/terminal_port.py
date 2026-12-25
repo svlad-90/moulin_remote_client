@@ -39,6 +39,7 @@ class TerminalPortController:
         self._saved_input_termios: list[Any] | None = None
         self._menu_input_termios: list[Any] | None = None
         self._console_modes: tuple[frozenset[int], bool] | None = None
+        self._log_mouse_mask: int | None = None
         self._mouse_mode = ""
         self._input_prefix = bytearray()
         self._prefix_deadline = 0.0
@@ -154,7 +155,10 @@ class TerminalPortController:
         if session is not None and self._input_fd is not None and self._enable_console_input(self._input_fd):
             return self._wait_for_console_input(port, self._input_fd, session, timeout)
         self._restore_menu_input()
-        self._set_mouse_mode("controls" if terminals is not None and terminals.expanded else "")
+        mode = "controls" if terminals is not None and terminals.expanded else ""
+        if not mode and getattr(port, "logs_expanded", False):
+            mode = "logs"
+        self._set_mouse_mode(mode)
         port.screen.timeout(0)
         ch = self.read_key(port)
         if ch != -1:
@@ -228,7 +232,7 @@ class TerminalPortController:
         self._console_modes = None
 
     def _set_mouse_mode(self, mode: str) -> None:
-        """Receive standard SGR button and wheel reports only in console tabs."""
+        """Receive standard SGR button and wheel reports in console tabs and expanded logs."""
         if self._mouse_mode == mode:
             return
         if not mode and self._copy_socket is not None:
@@ -241,6 +245,15 @@ class TerminalPortController:
             if os.environ.get("MOULIN_CONSOLE_MOUSE", "1" if workspace else "0") != "1":
                 return
             self._open_copy_channel()
+        if self._mouse_mode == "logs" and self._log_mouse_mask is not None:
+            with suppress(curses.error):
+                curses.mousemask(self._log_mouse_mask)
+                curses.mouseinterval(166)
+            self._log_mouse_mask = None
+        if mode == "logs":
+            with suppress(curses.error):
+                _, self._log_mouse_mask = curses.mousemask(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
+                curses.mouseinterval(0)
         if mode == "controls":
             with suppress(curses.error):
                 curses.mousemask(curses.BUTTON1_PRESSED | curses.BUTTON1_RELEASED | curses.REPORT_MOUSE_POSITION
@@ -285,6 +298,12 @@ class TerminalPortController:
                 if level == socket.SOL_SOCKET and kind == socket.SCM_CREDENTIALS:
                     pid, uid, _ = struct.unpack("3i", value)
                     if pid != self._workspace_pid or uid != os.getuid():
+                        return
+                    if self._mouse_mode == "logs":
+                        from components.ui.api import main_keys
+
+                        if getattr(port, "log_selection_anchor", None) is not None:
+                            main_keys.main_key_controller().handle_key(port, ord("c"))
                         return
                     active = port.terminals.active
                     if active is not None:

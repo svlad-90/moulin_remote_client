@@ -166,6 +166,58 @@ class MainKeyControllerTests(unittest.TestCase):
         self.assertEqual(port.active_menu_tab, "configuration")
         self.assertEqual(port.selected, 1)
 
+    def test_log_wheel_reverses_immediately_inside_wrapped_line(self) -> None:
+        port = FakePort()
+        port.logs_expanded = True
+        port.last_job = {"item_label": "One", "output": ["first", "wrapped", "third", "fourth", "last"]}
+        port.render_cache["log_view"] = (4, 3, [0, 1, 1, 1, 1, 2, 3, 4])
+        port.log_scroll = 5
+        port.log_follow = True
+        port.log_selection_cursor = 4
+        controller = main_keys.main_key_controller()
+
+        def mouse(y: int, state: int) -> None:
+            with patch("components.ui.src.main_keys.curses.getmouse", return_value=(0, 2, y, 0, state)):
+                controller.handle_key(port, curses.KEY_MOUSE)
+
+        for button, expected in (
+            (curses.BUTTON4_PRESSED, 2),
+            (curses.BUTTON5_PRESSED, 5),
+            (curses.BUTTON5_PRESSED, 5),
+            (curses.BUTTON4_PRESSED, 2),
+            (curses.BUTTON4_PRESSED, 0),
+            (curses.BUTTON5_PRESSED, 3),
+        ):
+            mouse(6, button)
+            self.assertEqual(port.log_scroll, expected)
+            self.assertEqual(port.log_follow, expected == 5)
+
+    def test_expanded_log_drag_scrolls_then_keeps_selected_lines_for_copy(self) -> None:
+        port = FakePort()
+        port.logs_expanded = True
+        port.last_job = {"item_label": "One", "output": ["first", "wrapped", "third", "fourth", "last"]}
+        port.render_cache["log_view"] = (4, 3, [0, 1, 1, 1, 1, 2, 3, 4])
+        controller = main_keys.main_key_controller()
+
+        def mouse(y: int, state: int) -> None:
+            with patch("components.ui.src.main_keys.curses.getmouse", return_value=(0, 2, y, 0, state)):
+                controller.handle_key(port, curses.KEY_MOUSE)
+
+        mouse(5, curses.BUTTON1_PRESSED)
+        mouse(6, curses.REPORT_MOUSE_POSITION)
+        mouse(6, curses.BUTTON5_PRESSED)
+        mouse(6, curses.BUTTON1_RELEASED)
+        self.assertEqual(port.log_scroll, 3)
+        self.assertEqual((port.log_selection_anchor, port.log_selection_cursor), (1, 2))
+        mouse(6, curses.BUTTON5_PRESSED)
+        mouse(6, curses.BUTTON5_PRESSED)
+        self.assertEqual(port.log_scroll, 5)
+        self.assertFalse(port.log_follow)
+        self.assertEqual((port.log_selection_anchor, port.log_selection_cursor), (1, 2))
+        self.assertEqual(port.copied_text, "")
+        controller.handle_key(port, ord("c"))
+        self.assertEqual(port.copied_text, "wrapped\nthird")
+
     def test_mouse_wheel_moves_action_selection_one_item(self) -> None:
         port = FakePort()
         button_down = getattr(curses, "BUTTON5_PRESSED", 0x200000)

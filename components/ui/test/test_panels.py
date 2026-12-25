@@ -60,6 +60,7 @@ class FakePanelPort:
         self.logs_expanded = False
         self.log_follow = True
         self.log_scroll = 0
+        self.render_cache: dict[str, Any] = {}
         self.log_selection_anchor: int | None = None
         self.log_selection_cursor: int | None = None
         self.status = ""
@@ -271,6 +272,21 @@ class MainPanelsControllerTests(unittest.TestCase):
             if text == " " and attr == port.selected_active_attr()
         ]
         self.assertEqual(cursor_cells, [(" ", port.selected_active_attr())])
+
+    def test_expanded_logs_allow_selection_to_scroll_off_screen(self) -> None:
+        port = FakePanelPort()
+        port.logs_expanded = True
+        port.log_follow = False
+        port.log_selection_anchor = 1
+        port.log_selection_cursor = 2
+        port.log_scroll = 8
+        port.last_job = _job(output=[f"line {index}" for index in range(20)])
+
+        panels.main_panels_controller().draw_logs_panel(port, 0, 0, 10, 80, port.items[0])
+
+        self.assertEqual(port.log_scroll, 8)
+        self.assertEqual(port.render_cache["log_view"], (4, 4, list(range(20))))
+        self.assertIn("line 8", [text for _row, _col, text, _attr in port.rows])
 
     def test_expanded_logs_keep_cursor_row_inside_visible_window(self) -> None:
         port = FakePanelPort()
