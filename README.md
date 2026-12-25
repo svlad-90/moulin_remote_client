@@ -372,7 +372,17 @@ a board-host shell, or a board serial or U-Boot console from its menu action.
 The session opens full screen and accepts input immediately. Tab labels show
 the machine and protocol, such as `build-host · SSH` or `board · UART`.
 Multiple sessions with the same label get numbered tabs.
-Each session keeps up to 3,000 lines of scrollback.
+Each session keeps up to 3,000 lines of scrollback. In Agent Workspace GTK
+shell tabs, hold the left button and turn the wheel to extend a selection
+across screens. Release to keep it highlighted. Use Ctrl+Shift+C or Copy in
+the context menu to copy it. Shift-drag selects visible text through VTE.
+Wheel and drag use standard terminal mouse reports. Copy uses a separate
+Linux socket scoped to the tab and active only while a console is open.
+If the tab predates the Copy channel, use `Ctrl+Z` then `C` to copy.
+For standalone terminals supporting SGR mouse reports, set
+`MOULIN_CONSOLE_MOUSE=1` and use `Ctrl+Z`, then `C` to copy. Without this
+option outside Workspace, use native selection and press `Ctrl+Z` to scroll with
+the wheel. Enter returns to direct input.
 
 Press `Ctrl+Z` in the main menu to open the controls for existing sessions.
 Press `Ctrl+Z` while typing in a terminal to show the same controls.

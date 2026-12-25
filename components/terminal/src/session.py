@@ -47,6 +47,9 @@ class _Screen(pyte.HistoryScreen):
         self._history_row: int | None = None
         self._selection_cursor: int | None = None
         self._selection_anchor: int | None = None
+        self._mouse_start: tuple[int, int] | None = None
+        self._mouse_end: tuple[int, int] | None = None
+        self._dragging = False
 
     def index(self) -> None:
         bottom = self.margins.bottom if self.margins else self.lines - 1
@@ -61,12 +64,44 @@ class _Screen(pyte.HistoryScreen):
             self.clear_selection()
             return
         oldest = self._history_end - len(self.history.top)
-        row = self._history_end if self._history_row is None else max(oldest, self._history_row)
-        row = max(oldest, row + delta)
+        top = self._history_end if self._history_row is None else max(oldest, self._history_row)
+        row = min(self._history_end, max(oldest, top + delta))
+        if delta and self._dragging and self._mouse_end is not None:
+            # The pointer stays at the same viewport cell while the rows move.
+            self._mouse_end = self._mouse_end[0] + row - top, self._mouse_end[1]
         self._history_row = row if row < self._history_end else None
 
     def clear_selection(self) -> None:
         self._selection_anchor = None
+        self._mouse_start = self._mouse_end = None
+        self._dragging = False
+
+    def mouse_select(self, row: int, column: int, *, begin: bool, released: bool) -> None:
+        """Store absolute history coordinates, independent of the visible rows."""
+        if begin:
+            self.clear_selection()
+            self._selection_cursor = None
+            self._dragging = True
+        if not self._dragging:
+            return
+        self.scroll(0)
+        top = self._history_end if self._history_row is None else self._history_row
+        row = min(max(row, 0), self.lines - 1)
+        column = min(max(column, 0), self.columns - 1)
+        if column and self._row_cells(top + row)[column].data == "":
+            column -= 1
+        if begin:
+            self._mouse_start = top + row, column
+        self._mouse_end = top + row, column
+        self._dragging = not released
+
+    def _mouse_range(self, row: int) -> tuple[int, int]:
+        if self._mouse_start is None or self._mouse_end is None or self._mouse_start == self._mouse_end:
+            return 0, 0
+        (first, left), (last, right) = sorted((self._mouse_start, self._mouse_end))
+        if not first <= row <= last:
+            return 0, 0
+        return (left if row == first else 0), (right + 1 if row == last else self.columns)
 
     def _selected_row(self) -> int:
         if self._selection_cursor is not None:
@@ -77,6 +112,8 @@ class _Screen(pyte.HistoryScreen):
 
     def select(self, delta: int, *, extend: bool) -> None:
         oldest = self._history_end - len(self.history.top)
+        if self._mouse_start is not None:
+            self.clear_selection()
         newest = self._history_end + self.lines - 1
         previous = min(newest, max(oldest, self._selected_row()))
         if not extend:
@@ -104,7 +141,21 @@ class _Screen(pyte.HistoryScreen):
             line = self.buffer[row - self._history_end]
         return [line[x] for x in range(self.columns)]
 
-    def selection_text(self) -> str:
+    def selection_text(self, *, explicit_only: bool = False) -> str:
+        if explicit_only and self._mouse_start is None and self._selection_cursor is None:
+            return ""
+        if self._mouse_start is not None and self._mouse_end is not None:
+            first, last = sorted((self._mouse_start[0], self._mouse_end[0]))
+            first = max(first, self._history_end - len(self.history.top))
+            last = min(last, self._history_end + self.lines - 1)
+            parts = []
+            for row in range(first, last + 1):
+                left, right = self._mouse_range(row)
+                text = "".join(cell.data for cell in self._row_cells(row)[left:right])
+                # Trim terminal padding on whole rows, but keep the precise
+                # endpoint of a partial selection, including selected spaces.
+                parts.append(text.rstrip() if right == self.columns else text)
+            return "\n".join(parts)
         start, end = self._selection_bounds()
         return "\n".join(
             "".join(cell.data for cell in self._row_cells(row)).rstrip()
@@ -122,6 +173,9 @@ class _Screen(pyte.HistoryScreen):
             cells = self._row_cells(row)
             if self._selection_cursor is not None and first_selected <= row <= last_selected:
                 cells = [cell._replace(reverse=not cell.reverse) for cell in cells]
+            left, right = self._mouse_range(row)
+            if right:
+                cells[left:right] = [cell._replace(reverse=not cell.reverse) for cell in cells[left:right]]
             rows.append(cells)
         cursor = self.cursor
         position = None if self._history_row is not None or cursor.hidden else (cursor.y, cursor.x)
@@ -331,6 +385,10 @@ class TerminalSession:
         with self._lock:
             self._display.active.scroll(delta)
 
+    def mouse_select(self, row: int, column: int, *, begin: bool, released: bool) -> None:
+        with self._lock:
+            self._display.active.mouse_select(row, column, begin=begin, released=released)
+
     def select_output(self, direction: int, *, extend: bool = False, page: bool = False) -> None:
         with self._lock:
             screen = self._display.active
@@ -341,9 +399,9 @@ class TerminalSession:
         with self._lock:
             self._display.active.clear_selection()
 
-    def selection_text(self) -> str:
+    def selection_text(self, *, explicit_only: bool = False) -> str:
         with self._lock:
-            return self._display.active.selection_text()
+            return self._display.active.selection_text(explicit_only=explicit_only)
 
     def snapshot(self) -> tuple[list[str], tuple[int, int] | None]:
         rows, cursor = self.styled_snapshot()

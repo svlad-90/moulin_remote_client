@@ -299,7 +299,12 @@ class TerminalTabsTest(unittest.TestCase):
         mousemask.return_value = (0, curses.ALL_MOUSE_EVENTS)
         session.return_value.exit_code = None
         self.mux.open(self.port, "Host · SSH", ["ssh", "host"])
+        wheel = curses.BUTTON4_PRESSED | curses.BUTTON5_PRESSED
         mousemask.assert_called_once_with(0)
+        self.mux.handle_key(self.port, 0x1A)
+        mousemask.assert_called_with(wheel)
+        self.mux.handle_key(self.port, 10)
+        mousemask.assert_called_with(0)
 
         self.terminal_command(0x1A)
         mousemask.assert_called_with(curses.ALL_MOUSE_EVENTS)
@@ -308,7 +313,43 @@ class TerminalTabsTest(unittest.TestCase):
         mousemask.assert_called_with(0)
         self.mux.close_selected(self.port)
         mousemask.assert_called_with(curses.ALL_MOUSE_EVENTS)
-        self.assertEqual(mousemask.call_count, 4)
+        self.assertEqual(mousemask.call_count, 10)
+
+    @patch("components.terminal_multiplexer.src.controller.TerminalSession")
+    @patch("curses.mousemask")
+    def test_workspace_drag_in_controls(self, mask: Mock, session: Mock) -> None:
+        mask.return_value = (0, 0)
+        session.return_value.exit_code = None
+        self.mux.open(self.port, "Board", ["ssh", "board"])
+        self.mux.handle_key(self.port, 0x1A)
+        with patch("curses.getmouse", return_value=(0, 4, 3, 0, curses.BUTTON4_PRESSED)):
+            self.mux.handle_key(self.port, curses.KEY_MOUSE)
+        session.return_value.scroll.assert_called_once_with(-3)
+        self.assertTrue(mask.call_args.args[0] & curses.BUTTON4_PRESSED)
+        self.port.render_cache.update(terminal_top=2, terminal_lines=[[], []])
+        with patch("curses.getmouse", return_value=(0, 4, 3, 0, curses.BUTTON1_PRESSED)):
+            self.mux.handle_key(self.port, curses.KEY_MOUSE)
+        session.return_value.mouse_select.assert_called_once_with(1, 4, begin=True, released=False)
+        self.assertTrue(self.mux.command_pending)
+
+    @patch("components.terminal_multiplexer.src.controller.TerminalSession")
+    def test_wheel_scrolls_only_active_tab_without_switching_focus(self, session: Mock) -> None:
+        first, second = Mock(exit_code=None), Mock(exit_code=None)
+        session.side_effect = [first, second]
+        self.mux.open(self.port, "Host", ["ssh", "host"])
+        self.mux.open(self.port, "Board", ["ssh", "board"])
+        self.mux.handle_key(self.port, 0x1A)
+        with patch.object(curses, "getmouse", return_value=(0, 5, 6, 0, curses.BUTTON4_PRESSED)):
+            self.assertTrue(self.mux.handle_key(self.port, curses.KEY_MOUSE))
+        second.scroll.assert_called_once_with(-3)
+        second.send_key.assert_not_called()
+        self.assertTrue(self.mux.command_pending)
+        self.mux.handle_key(self.port, curses.KEY_LEFT)
+        with patch.object(curses, "getmouse", return_value=(0, 5, 6, 0, curses.BUTTON5_PRESSED)):
+            self.assertTrue(self.mux.handle_key(self.port, curses.KEY_MOUSE))
+        self.assertTrue(self.mux.command_pending)
+        first.scroll.assert_called_once_with(3)
+        second.scroll.assert_called_once_with(-3)
 
     @patch("components.terminal_multiplexer.src.controller.TerminalSession")
     def test_uart_reopens_same_session_and_release_is_scoped(self, session: Mock) -> None:
