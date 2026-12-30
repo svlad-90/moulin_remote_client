@@ -3,7 +3,7 @@ import os
 import secrets
 import socket
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from components.terminal.src.session import _TerminalScreen, _TerminalStream
 from components.ui.api.terminal_port import terminal_port_controller
@@ -166,21 +166,30 @@ class RawInputTests(unittest.TestCase):
         port.copy_to_clipboard.assert_not_called()
         controller._mouse_mode = ""
 
-    def test_mouse_reports_without_copy_channel_in_existing_workspace_tab(self) -> None:
+    def test_standalone_console_can_opt_out_of_mouse_reporting(self) -> None:
+        controller = terminal_port_controller()
+        self.addCleanup(controller.close_job_event_channel)
+        with patch.dict(os.environ, {"MOULIN_CONSOLE_MOUSE": "0"}, clear=True), patch("sys.stdout") as output:
+            controller._set_mouse_mode("console")
+            output.write.assert_not_called()
+            self.assertEqual(controller._mouse_mode, "")
+
+    def test_standalone_console_scrolls_without_workspace_or_copy_channel(self) -> None:
         controller = terminal_port_controller()
         self.addCleanup(controller.close_job_event_channel)
         session, port = Mock(), Mock()
         with (
-            patch.dict(os.environ, {"AGENT_WORKSPACE_MOULIN_WHEEL": "1"}, clear=True),
+            patch.dict(os.environ, {}, clear=True),
             patch("sys.stdout") as output,
             patch("curses.mousemask") as mask,
         ):
             controller._set_mouse_mode("console")
+            output.write.assert_called_once_with("\x1b[?1006;1002h")
             self.assertIsNone(controller._copy_socket)
-            data = b"\x1b[<0;4;5M\x1b[<64;2;3M\x1b[<0;2;3m"
+            data = b"\x1b[<0;4;5M\x1b[<64;2;3M\x1b[<0;2;3m\x1b[<65;2;3M"
             with patch("os.read", side_effect=[bytes([b]) for b in data] + [b""]):
                 controller._forward_console_input(0, session, port)
-            session.scroll.assert_called_once_with(-3)
+            self.assertEqual(session.scroll.call_args_list, [call(-3), call(3)])
             session.send.assert_not_called()
             self.assertEqual(port.terminals.mouse_selection.call_count, 2)
             controller._set_mouse_mode("controls")

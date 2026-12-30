@@ -239,10 +239,8 @@ class TerminalPortController:
             self._copy_socket.close()
             self._copy_socket = None
         if mode and not self._mouse_mode:
-            # Older Workspace shells only advertise wheel support. VTE can
-            # deliver SGR reports even when the Copy endpoint is unavailable.
-            workspace = os.environ.get("AGENT_WORKSPACE_COPY") or os.environ.get("AGENT_WORKSPACE_MOULIN_WHEEL")
-            if os.environ.get("MOULIN_CONSOLE_MOUSE", "1" if workspace else "0") != "1":
+            # SGR mouse reports work independently of the Workspace Copy channel.
+            if os.environ.get("MOULIN_CONSOLE_MOUSE", "1") != "1":
                 return
             self._open_copy_channel()
         if self._mouse_mode == "logs" and self._log_mouse_mask is not None:
