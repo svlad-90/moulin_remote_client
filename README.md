@@ -379,10 +379,9 @@ the context menu to copy it. Shift-drag selects visible text through VTE.
 Wheel and drag use standard terminal mouse reports. Copy uses a separate
 Linux socket scoped to the tab and active only while a console is open.
 If the tab predates the Copy channel, use `Ctrl+Z` then `C` to copy.
-For standalone terminals supporting SGR mouse reports, set
-`MOULIN_CONSOLE_MOUSE=1` and use `Ctrl+Z`, then `C` to copy. Without this
-option outside Workspace, use native selection and press `Ctrl+Z` to scroll with
-the wheel. Enter returns to direct input.
+Standalone terminals supporting SGR mouse reports scroll by three lines per
+wheel step during direct input. Use `Ctrl+Z`, then `C` to copy a selection.
+Set `MOULIN_CONSOLE_MOUSE=0` to leave mouse handling to the terminal emulator.
 
 Press `Ctrl+Z` in the main menu to open the controls for existing sessions.
 Press `Ctrl+Z` while typing in a terminal to show the same controls.
